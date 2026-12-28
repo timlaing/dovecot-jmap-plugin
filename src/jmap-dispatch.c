@@ -8,6 +8,7 @@
 #include "str.h"
 #include "jmap-dispatch.h"
 #include "jmap-email.h"
+#include "jmap-filter.h"
 #include "jmap-mailbox.h"
 #include "jmap-read-methods.h"
 #include "jmap-request.h"
@@ -45,6 +46,7 @@ static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Email/set", JMAP_MAIL_CAPABILITY, jmap_email_set_handler },
 	{ "Email/import", JMAP_MAIL_CAPABILITY, jmap_email_import_handler },
 	{ "Email/copy", JMAP_MAIL_CAPABILITY, jmap_email_copy_handler },
+	{ "SearchSnippet/get", JMAP_MAIL_CAPABILITY, jmap_search_snippet_get_handler },
 	{ "Identity/get", JMAP_SUBMISSION_CAPABILITY, jmap_identity_get_handler },
 	{ "EmailSubmission/get", JMAP_SUBMISSION_CAPABILITY, jmap_submission_get_handler },
 	{ "EmailSubmission/changes", JMAP_SUBMISSION_CAPABILITY, jmap_submission_changes_handler },

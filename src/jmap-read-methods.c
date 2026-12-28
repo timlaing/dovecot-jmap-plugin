@@ -9,6 +9,7 @@
 #include "str.h"
 #include "jmap-email.h"
 #include "jmap-errors.h"
+#include "jmap-filter.h"
 #include "jmap-json.h"
 #include "jmap-mailbox.h"
 #include "jmap-read-methods.h"
@@ -17,6 +18,23 @@
 
 #include <stdlib.h>
 #include <string.h>
+
+
+static bool jmap_query_filter_valid(const struct json_tree_node *args,
+				    pool_t pool, struct jmap_filter_node **root_r,
+				    struct json_tree_node *responses,
+				    const char *call_id)
+{
+	struct jmap_filter_context fctx;
+	memset(&fctx, 0, sizeof(fctx));
+	if (!jmap_filter_parse(jmap_json_member(args, "filter"), pool,
+			       root_r, &fctx)) {
+		jmap_method_error_response(responses, JMAP_ERROR_INVALID_REQUEST,
+					   fctx.error, call_id);
+		return FALSE;
+	}
+	return TRUE;
+}
 
 static const char *jmap_arg_str(const struct json_tree_node *args,
 				const char *key)
@@ -290,6 +308,28 @@ void jmap_mailbox_query_handler(const struct jmap_dispatch_ctx *ctx,
 	state = jmap_mailbox_state(pool_datastack_create(), ctx->state_dir,
 				   ctx->account_id, &records, &ids);
 	count = array_count(&ids);
+	{
+		struct jmap_filter_node *filter = NULL;
+		if (!jmap_query_filter_valid(args, pool_datastack_create(),
+					     &filter, method_responses, call_id))
+			return;
+		if (filter != NULL) {
+			ARRAY_TYPE(const_string) filtered;
+			unsigned int i;
+			p_array_init(&filtered, pool_datastack_create(), count);
+			for (i = 0; i < count; i++) {
+				if (jmap_filter_eval_mailbox(filter,
+					array_idx(&records, i))) {
+					const struct jmap_mailbox_record *r =
+						array_idx(&records, i);
+					const char *id = r->id;
+					array_append(&filtered, &id, 1);
+				}
+			}
+			ids = filtered;
+		}
+	}
+	count = array_count(&ids);
 	array_sort(&ids, jmap_str_cmp_rev);
 	(void)json_tree_node_add_string(response_args, "state", state);
 	jmap_add_pagination(response_args,
@@ -303,6 +343,7 @@ void jmap_mailbox_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *created_ids ATTR_UNUSED,
 	struct json_tree_node *method_responses, const char *call_id)
 {
+	struct jmap_filter_node *filter = NULL;
 	const char *since = jmap_arg_str(args, "sinceQueryState");
 	ARRAY_TYPE(jmap_mailbox_record) records;
 	ARRAY_TYPE(const_string) ids, old_ids;
@@ -318,6 +359,16 @@ void jmap_mailbox_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	}
 	state = jmap_mailbox_state(pool_datastack_create(), ctx->state_dir,
 				   ctx->account_id, &records, &ids);
+	if (!jmap_query_filter_valid(args, pool_datastack_create(),
+				     &filter, method_responses, call_id))
+		return;
+	if (filter != NULL) {
+		jmap_method_error_response(method_responses,
+			JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
+			"Query changes with a filter are not supported",
+			call_id);
+		return;
+	}
 	if (since == NULL || strcmp(since, state) == 0) {
 		(void)json_tree_node_add_string(response_args, "oldQueryState",
 			since == NULL ? state : since);
@@ -396,6 +447,37 @@ void jmap_email_query_handler(const struct jmap_dispatch_ctx *ctx,
 	state = jmap_email_state(pool_datastack_create(), ctx->state_dir,
 				 ctx->account_id, &records, &ids);
 	count = array_count(&ids);
+	{
+		struct jmap_filter_node *filter = NULL;
+		if (!jmap_query_filter_valid(args, pool_datastack_create(),
+					     &filter, method_responses, call_id))
+			return;
+		if (filter != NULL) {
+			ARRAY_TYPE(jmap_mailbox_record) mailboxes;
+			const char *error = NULL;
+			ARRAY_TYPE(const_string) filtered;
+			unsigned int i;
+			if (jmap_mailbox_list(ctx->mail_user,
+					      pool_datastack_create(),
+					      &mailboxes, &error) < 0) {
+				jmap_method_error_response(method_responses,
+					JMAP_ERROR_SERVER_ERROR, error, call_id);
+				return;
+			}
+			p_array_init(&filtered, pool_datastack_create(), count);
+			for (i = 0; i < count; i++) {
+				if (jmap_filter_eval_email(filter,
+					array_idx(&records, i), &mailboxes)) {
+					const struct jmap_email_record *r =
+						array_idx(&records, i);
+					const char *id = r->id;
+					array_append(&filtered, &id, 1);
+				}
+			}
+			ids = filtered;
+		}
+	}
+	count = array_count(&ids);
 	array_sort(&ids, jmap_str_cmp_rev);
 	(void)json_tree_node_add_string(response_args, "state", state);
 	jmap_add_pagination(response_args,
@@ -409,6 +491,7 @@ void jmap_email_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *created_ids ATTR_UNUSED,
 	struct json_tree_node *method_responses, const char *call_id)
 {
+	struct jmap_filter_node *filter = NULL;
 	const char *since = jmap_arg_str(args, "sinceQueryState");
 	ARRAY_TYPE(jmap_email_record) records;
 	ARRAY_TYPE(const_string) ids, old_ids;
@@ -424,6 +507,16 @@ void jmap_email_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	}
 	state = jmap_email_state(pool_datastack_create(), ctx->state_dir,
 				 ctx->account_id, &records, &ids);
+	if (!jmap_query_filter_valid(args, pool_datastack_create(),
+				     &filter, method_responses, call_id))
+		return;
+	if (filter != NULL) {
+		jmap_method_error_response(method_responses,
+			JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
+			"Query changes with a filter are not supported",
+			call_id);
+		return;
+	}
 	if (since == NULL || strcmp(since, state) == 0) {
 		(void)json_tree_node_add_string(response_args, "oldQueryState",
 			since == NULL ? state : since);

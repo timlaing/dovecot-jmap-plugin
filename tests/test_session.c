@@ -20,7 +20,6 @@ int main(void)
 
 	memset(&settings, 0, sizeof(settings));
 	settings.jmap_url_prefix = "/jmap/";
-	settings.jmap_staged_features = FALSE;
 
 	id = jmap_account_id("alice");
 	if (strcmp(id, jmap_account_id("alice")) != 0 ||
@@ -56,7 +55,8 @@ int main(void)
 	    jmap_json_member(root, "eventSourceUrl") == NULL ||
 	    jmap_json_member(root, "state") == NULL ||
 	    jmap_json_member(root, "username") == NULL ||
-	    strstr(text, "urn:ietf:params:jmap:mail") != NULL ||
+	    strstr(text, "urn:ietf:params:jmap:mail") == NULL ||
+	    strstr(text, "urn:ietf:params:jmap:submission") == NULL ||
 	    strstr(text, "\"apiUrl\":\"/jmap/\"") == NULL ||
 	    strstr(text, "\"username\":\"alice\"") == NULL ||
 	    strstr(text, "\"eventSourceUrl\":\"/jmap/eventsource/{accountId}\"") == NULL) {
@@ -66,18 +66,10 @@ int main(void)
 	}
 	json_tree_unref(&tree);
 
-	settings.jmap_staged_features = TRUE;
-	tree = jmap_session_build(&settings, "alice");
-	if (tree == NULL ||
-	    strstr(jmap_json_to_text(tree), "urn:ietf:params:jmap:mail") == NULL ||
-	    strcmp(jmap_session_state(&settings, "alice"), state) == 0) {
-		fprintf(stderr, "staged capability gating failed\n");
-		if (tree != NULL)
-			json_tree_unref(&tree);
+	if (strcmp(jmap_session_state(&settings, "alice"), state) != 0) {
+		fprintf(stderr, "session state changed with staged setting\n");
 		return 1;
 	}
-	json_tree_unref(&tree);
-
-	printf("RFC 8620 session serialization and capability gating OK\n");
+	printf("RFC 8620 session serialization and capabilities OK\n");
 	return 0;
 }

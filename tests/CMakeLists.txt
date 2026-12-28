@@ -43,3 +43,7 @@ add_test(NAME email-model COMMAND test_email)
 add_executable(test_state test_state.c)
 target_link_libraries(test_state PRIVATE jmap-core "${LIBDOVECOT_STORAGE}" "${LIBDOVECOT}")
 add_test(NAME state-and-changes COMMAND test_state)
+
+add_executable(test_filter test_filter.c)
+target_link_libraries(test_filter PRIVATE jmap-core "${LIBDOVECOT_STORAGE}" "${LIBDOVECOT}")
+add_test(NAME filter-ast COMMAND test_filter)

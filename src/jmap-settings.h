@@ -46,7 +46,6 @@ struct jmap_settings {
 	const char *jmap_submission_sink;
 	unsigned int jmap_io_timeout_msecs;
 	bool jmap_audit_log;
-	bool jmap_staged_features;
 };
 
 extern const struct setting_parser_info jmap_setting_parser_info;

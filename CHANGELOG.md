@@ -17,8 +17,7 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 - RFC 8620 core engine, session discovery, capability negotiation and bounded
   Server-Sent Events state stream.
 - RFC 8621 Mailbox model over Dovecot storage with stable GUID-derived IDs,
-  special-use roles, counts and `Mailbox/get` (staged behind
-  `jmap_staged_features`).
+  special-use roles, counts and `Mailbox/get`.
 - RFC 8621 Email model, bounded MIME/header serialization, `Email/get`, and
   account-scoped Core upload/download endpoints with expiring blob storage.
 - Read-only Mail, Email and Thread methods (`get`, `changes`, `query`,
@@ -27,6 +26,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   per-object outcomes, `ifInState` checks and request-scoped `createdIds`.
 - Identity and EmailSubmission methods with authorized envelope validation and
   a container-only mock SMTP sink for synthetic tests (relay disabled by default).
+- RFC 8621 FilterCondition/FilterOperator AST evaluation, comparators,
+  `SearchSnippet/get`, and capability advertisement after the conformance gate.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.

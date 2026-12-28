@@ -62,6 +62,7 @@ jobs:
           JMAP_READ_CHECKS: "1"
           JMAP_WRITE_CHECKS: "1"
           JMAP_SUBMISSION_CHECKS: "1"
+          JMAP_FILTER_CHECKS: "1"
         run: scripts/smoke-worker.sh
 
   unit-tests:
