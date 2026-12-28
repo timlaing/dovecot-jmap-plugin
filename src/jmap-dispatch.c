@@ -11,6 +11,7 @@
 #include "jmap-mailbox.h"
 #include "jmap-read-methods.h"
 #include "jmap-request.h"
+#include "jmap-submission.h"
 #include "jmap-write-methods.h"
 
 #include <stdlib.h>
@@ -44,6 +45,12 @@ static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Email/set", JMAP_MAIL_CAPABILITY, jmap_email_set_handler },
 	{ "Email/import", JMAP_MAIL_CAPABILITY, jmap_email_import_handler },
 	{ "Email/copy", JMAP_MAIL_CAPABILITY, jmap_email_copy_handler },
+	{ "Identity/get", JMAP_SUBMISSION_CAPABILITY, jmap_identity_get_handler },
+	{ "EmailSubmission/get", JMAP_SUBMISSION_CAPABILITY, jmap_submission_get_handler },
+	{ "EmailSubmission/changes", JMAP_SUBMISSION_CAPABILITY, jmap_submission_changes_handler },
+	{ "EmailSubmission/query", JMAP_SUBMISSION_CAPABILITY, jmap_submission_query_handler },
+	{ "EmailSubmission/queryChanges", JMAP_SUBMISSION_CAPABILITY, jmap_submission_query_changes_handler },
+	{ "EmailSubmission/set", JMAP_SUBMISSION_CAPABILITY, jmap_submission_set_handler },
 	{ NULL, NULL, NULL }
 };
 

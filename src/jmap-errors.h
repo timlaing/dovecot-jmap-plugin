@@ -47,4 +47,7 @@ void jmap_method_error_response(struct json_tree_node *method_responses,
 				enum jmap_error_kind kind, const char *detail,
 				const char *call_id);
 
+void jmap_add_object_error(struct json_tree_node *container, const char *key,
+			   enum jmap_error_kind kind, const char *detail);
+
 #endif
