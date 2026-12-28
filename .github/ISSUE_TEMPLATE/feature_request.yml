@@ -1,0 +1,34 @@
+name: Feature request
+description: Propose work tied to the implementation roadmap.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: roadmap
+    attributes:
+      label: Roadmap ID
+      description: e.g. R07 (leave blank if proposing a new item)
+      placeholder: R07
+    validations:
+      required: false
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or capability
+      description: What JMAP or Dovecot capability is needed and why.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed implementation
+      description: Describe the approach within Dovecot 2.4 APIs and C99.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Concrete, testable outcomes (no live-server checks).
+    validations:
+      required: true

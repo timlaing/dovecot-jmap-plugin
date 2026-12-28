@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a reproducible defect in the scaffold, build, or plugin code.
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never include real mail, credentials, tokens, or private server details.
+        Use sanitized output from a synthetic environment.
+  - type: input
+    id: roadmap
+    attributes:
+      label: Roadmap ID
+      description: e.g. R03 (leave blank if not a roadmap item)
+      placeholder: R03
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Dovecot version, CMake version, container image.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Commands and synthetic fixtures used.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include sanitized logs or CI run links.
+    validations:
+      required: true

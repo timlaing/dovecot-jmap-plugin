@@ -1,0 +1,34 @@
+site_name: Dovecot JMAP Plugin
+site_url: https://timlaing.github.io/dovecot-jmap-plugin/
+repo_url: https://github.com/timlaing/dovecot-jmap-plugin
+repo_name: timlaing/dovecot-jmap-plugin
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - Configuration: configuration.md
+  - Usage: usage.md
+  - Security: security.md
+  - Privacy: privacy.md
+  - Troubleshooting: troubleshooting.md
+  - Roadmap: roadmap.md
+  - Development:
+      - Implementation plan: development/implementation-plan.md
+      - Architecture: development/architecture.md
+      - Bootstrap record: development/bootstrap-record.md
+      - Contributing: development/contributing.md
+      - Testing: development/testing.md
+      - Releasing: development/releasing.md
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true

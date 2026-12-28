@@ -1,0 +1,19 @@
+name: Code quality
+
+# Fail closed until SonarQube Cloud and Codecov are authorised for this
+# repository. Never present an unconfigured quality scan as passing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unavailable:
+    name: quality integrations not yet authorised
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail closed
+        run: |
+          echo "SonarQube Cloud and Codecov are not yet configured for this repository." >&2
+          exit 1

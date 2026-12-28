@@ -1,0 +1,100 @@
+cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
+
+set(JMAP_VERSION "0.0.0" CACHE STRING "Version used for release packages")
+project(dovecot-jmap-plugin VERSION ${JMAP_VERSION} LANGUAGES C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+option(JMAP_WERROR "Treat compiler warnings as errors" ON)
+
+find_path(DOVECOT_INCLUDE_DIR NAMES lib.h PATH_SUFFIXES dovecot REQUIRED)
+find_library(LIBDOVECOT NAMES dovecot PATH_SUFFIXES dovecot REQUIRED)
+if (NOT EXISTS "${DOVECOT_INCLUDE_DIR}/config.h")
+    message(FATAL_ERROR "Dovecot config.h was not found in ${DOVECOT_INCLUDE_DIR}")
+endif ()
+
+# Dovecot 2.4 loads modules named lib25_<plugin>_plugin.so.
+set(JMAP_MODULE "lib25_jmap_plugin")
+
+add_library(${JMAP_MODULE} MODULE src/jmap-plugin.c)
+target_include_directories(${JMAP_MODULE} PRIVATE "${DOVECOT_INCLUDE_DIR}")
+target_link_libraries(${JMAP_MODULE} PRIVATE "${LIBDOVECOT}")
+if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    # Declare the Dovecot runtime dependency even while the scaffold calls no
+    # external Dovecot symbols yet.
+    target_link_options(${JMAP_MODULE} PRIVATE -Wl,--no-as-needed)
+endif ()
+set_target_properties(${JMAP_MODULE} PROPERTIES
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+if (JMAP_WERROR AND (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"))
+    target_compile_options(${JMAP_MODULE} PRIVATE -Wall -Wextra -Werror)
+endif ()
+
+install(TARGETS ${JMAP_MODULE} DESTINATION /usr/lib/dovecot/modules)
+install(FILES jmap.conf DESTINATION /etc/dovecot/conf.d RENAME 95-jmap.conf)
+install(FILES LICENSE DESTINATION /usr/share/doc/dovecot-jmap-plugin RENAME copyright)
+
+find_program(GZIP_EXECUTABLE gzip)
+string(TIMESTAMP DEBIAN_CHANGELOG_DATE "%a, %d %b %Y %H:%M:%S +0000" UTC)
+configure_file(packaging/changelog.in changelog.Debian @ONLY)
+if (GZIP_EXECUTABLE)
+    execute_process(
+        COMMAND "${GZIP_EXECUTABLE}" -9 -n -c "${CMAKE_CURRENT_BINARY_DIR}/changelog.Debian"
+        OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/changelog.Debian.gz"
+        RESULT_VARIABLE GZIP_RESULT)
+    if (NOT GZIP_RESULT EQUAL 0)
+        message(FATAL_ERROR "Failed to compress the Debian changelog")
+    endif ()
+    execute_process(
+        COMMAND "${GZIP_EXECUTABLE}" -9 -n -c "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md"
+        OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/changelog.gz"
+        RESULT_VARIABLE GZIP_RESULT)
+    if (NOT GZIP_RESULT EQUAL 0)
+        message(FATAL_ERROR "Failed to compress the upstream changelog")
+    endif ()
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/changelog.Debian.gz"
+            DESTINATION /usr/share/doc/dovecot-jmap-plugin)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/changelog.gz"
+            DESTINATION /usr/share/doc/dovecot-jmap-plugin)
+else ()
+    message(FATAL_ERROR "gzip is required to build Debian changelogs")
+endif ()
+
+set(CPACK_GENERATOR "DEB")
+set(CPACK_PACKAGE_NAME "dovecot-jmap-plugin")
+set(CPACK_PACKAGE_VENDOR "dovecot-jmap-plugin contributors")
+set(CPACK_PACKAGE_CONTACT "Tim Laing <11019084+timlaing@users.noreply.github.com>")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "JMAP plugin for Dovecot 2.4")
+set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
+    "Pre-release scaffold for a Dovecot 2.4 plugin implementing JMAP support.
+ Installs no active JMAP endpoints until the implementation lands.")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/timlaing/dovecot-jmap-plugin")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_DEBIAN_PACKAGE_VERSION "${PROJECT_VERSION}-1")
+set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+set(CPACK_SET_DESTDIR ON)
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+if (NOT CPACK_DEBIAN_PACKAGE_ARCHITECTURE)
+    execute_process(
+        COMMAND dpkg --print-architecture
+        OUTPUT_VARIABLE CPACK_DEBIAN_PACKAGE_ARCHITECTURE
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+endif ()
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "dovecot-core (>= 2.4.2), libc6")
+set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+set(CPACK_DEBIAN_PACKAGE_SECTION "mail")
+set(CPACK_STRIP_FILES TRUE)
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/conffiles")
+
+include(CPack)
+
+include(CTest)
+if (BUILD_TESTING)
+    add_subdirectory(tests)
+endif ()

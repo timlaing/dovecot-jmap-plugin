@@ -1,0 +1,7 @@
+add_executable(test_module_abi test_module_abi.c)
+target_compile_features(test_module_abi PRIVATE c_std_99)
+if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_module_abi PRIVATE -Wall -Wextra -Werror)
+endif ()
+target_link_libraries(test_module_abi PRIVATE "${CMAKE_DL_LIBS}")
+add_test(NAME module-abi COMMAND test_module_abi $<TARGET_FILE:${JMAP_MODULE}>)

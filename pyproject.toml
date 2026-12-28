@@ -1,0 +1,12 @@
+[project]
+name = "dovecot-jmap-plugin-docs"
+version = "0.0.0"
+description = "Documentation tooling for dovecot-jmap-plugin (not runtime code)."
+requires-python = ">=3.10"
+dependencies = [
+    "mkdocs-material>=9.5",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

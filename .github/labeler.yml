@@ -1,0 +1,33 @@
+# Path-based PR labels (actions/labeler v5 format). Inert metadata until enabled.
+"area:core":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/**"
+          - "CMakeLists.txt"
+          - "jmap.conf"
+
+"area:packaging":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "packaging/**"
+          - ".github/workflows/release.yml"
+
+"area:ci":
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/workflows/**"
+          - "scripts/**"
+          - "tests/**"
+
+"area:docs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "mkdocs.yml"
+          - "*.md"
+
+"area:release":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "CHANGELOG.md"
+          - ".github/release-drafter.yml"

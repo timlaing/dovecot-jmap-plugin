@@ -1,0 +1,6 @@
+dovecot-jmap-plugin (@JMAP_VERSION@-1) unstable; urgency=medium
+
+  * Pre-release scaffold package built from source.
+  * No JMAP endpoints are active; plugin fails closed by default.
+
+ -- Tim Laing <11019084+timlaing@users.noreply.github.com>  @DEBIAN_CHANGELOG_DATE@

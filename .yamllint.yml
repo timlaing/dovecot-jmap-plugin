@@ -1,0 +1,17 @@
+extends: default
+
+ignore: |
+  .opencode/
+  .venv/
+  build/
+  dist/
+  site/
+
+rules:
+  line-length:
+    max: 160
+  document-start: disable
+  comments-indentation: disable
+  truthy:
+    # GitHub Actions uses the bare `on:` key.
+    allowed-values: ["true", "false", "on"]
