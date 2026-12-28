@@ -1,0 +1,316 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2026 Tim Laing
+ */
+
+#include "lib.h"
+#include "array.h"
+#include "hex-binary.h"
+#include "mail-storage.h"
+#include "mailbox-list-iter.h"
+#include "sha2.h"
+#include "str.h"
+#include "jmap-dispatch.h"
+#include "jmap-json.h"
+#include "jmap-mailbox.h"
+#include "jmap-request.h"
+
+#include <string.h>
+
+ARRAY_DEFINE_TYPE(mailbox_info, struct mailbox_info);
+
+const char *jmap_mailbox_role_from_special_use(const char *special_use)
+{
+	if (special_use == NULL)
+		return NULL;
+	if (strcmp(special_use, "\\Inbox") == 0 ||
+	    strcmp(special_use, "\\INBOX") == 0)
+		return "inbox";
+	if (strcmp(special_use, "\\Sent") == 0)
+		return "sent";
+	if (strcmp(special_use, "\\Drafts") == 0)
+		return "drafts";
+	if (strcmp(special_use, "\\Trash") == 0)
+		return "trash";
+	if (strcmp(special_use, "\\Junk") == 0)
+		return "junk";
+	if (strcmp(special_use, "\\Archive") == 0)
+		return "archive";
+	return NULL;
+}
+
+const char *jmap_mailbox_id_from_guid(const guid_128_t guid)
+{
+	return t_strconcat("mb_", binary_to_hex(guid, sizeof(guid_128_t)), NULL);
+}
+
+struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec)
+{
+	struct json_tree_node *root, *rights;
+	struct json_tree *tree;
+	bool writable = !rec->readonly;
+
+	if (!json_tree_create_object(&root))
+		return NULL;
+	tree = json_tree_node_get_tree(root);
+
+	(void)json_tree_node_add_string(root, "id", rec->id);
+	(void)json_tree_node_add_string(root, "name", rec->name);
+	if (rec->parent_id != NULL)
+		(void)json_tree_node_add_string(root, "parentId", rec->parent_id);
+	if (rec->role != NULL)
+		(void)json_tree_node_add_string(root, "role", rec->role);
+	(void)json_tree_node_add_number_int(root, "unreadEmails",
+					    rec->unread_emails);
+	(void)json_tree_node_add_number_int(root, "totalEmails",
+					    rec->total_emails);
+	(void)json_tree_node_add_number_int(root, "unreadThreads",
+					    rec->unread_threads);
+	(void)json_tree_node_add_number_int(root, "totalThreads",
+					    rec->total_threads);
+	rights = json_tree_node_add_object(root, "myRights");
+	(void)json_tree_node_add_boolean(rights, "mayReadItems", TRUE);
+	(void)json_tree_node_add_boolean(rights, "mayAddItems", writable);
+	(void)json_tree_node_add_boolean(rights, "mayRemoveItems", writable);
+	(void)json_tree_node_add_boolean(rights, "maySetSeen", writable);
+	(void)json_tree_node_add_boolean(rights, "maySetKeywords", writable);
+	(void)json_tree_node_add_boolean(rights, "mayCreateChild", writable);
+	(void)json_tree_node_add_boolean(rights, "mayRename", writable);
+	(void)json_tree_node_add_boolean(rights, "mayDelete", writable);
+	(void)json_tree_node_add_boolean(root, "isSubscribed",
+					 rec->is_subscribed);
+	(void)json_tree_node_add_number_int(root, "sortOrder", rec->sort_order);
+	return tree;
+}
+
+static const char *jmap_mailbox_basename(const char *vname, char sep)
+{
+	const char *p = strrchr(vname, sep);
+
+	return p == NULL ? vname : p + 1;
+}
+
+static const char *jmap_mailbox_parent_vname(const char *vname, char sep)
+{
+	const char *p = strrchr(vname, sep);
+
+	return p == NULL ? NULL : t_strndup(vname, (size_t)(p - vname));
+}
+
+int jmap_mailbox_list(struct mail_user *user, pool_t pool,
+		      ARRAY_TYPE(jmap_mailbox_record) *records_r,
+		      const char **error_r)
+{
+	ARRAY_TYPE(const_string) patterns;
+	ARRAY_TYPE(mailbox_info) infos;
+	static const char *pattern = "*";
+	struct mailbox_list_iterate_context *iter;
+	const struct mailbox_info *info;
+	ARRAY_TYPE(jmap_mailbox_record) collected;
+	unsigned int i, count;
+
+	t_array_init(&patterns, 2);
+	array_append(&patterns, &pattern, 1);
+	array_append_zero(&patterns);
+	t_array_init(&infos, 16);
+	iter = mailbox_list_iter_init_namespaces(user->namespaces,
+		array_front(&patterns), MAIL_NAMESPACE_TYPE_PRIVATE,
+		MAILBOX_LIST_ITER_NO_AUTO_BOXES | MAILBOX_LIST_ITER_RETURN_SUBSCRIBED |
+		MAILBOX_LIST_ITER_RETURN_SPECIALUSE);
+	while ((info = mailbox_list_iter_next(iter)) != NULL) {
+		struct mailbox_info copy = *info;
+
+		if ((info->flags & (MAILBOX_NOSELECT | MAILBOX_NONEXISTENT)) != 0)
+			continue;
+		copy.vname = p_strdup(pool, info->vname);
+		copy.special_use = info->special_use == NULL ? NULL :
+			p_strdup(pool, info->special_use);
+		array_append(&infos, &copy, 1);
+	}
+	if (mailbox_list_iter_deinit(&iter) < 0) {
+		*error_r = "Failed to list mailboxes";
+		return -1;
+	}
+
+	count = array_count(&infos);
+	p_array_init(&collected, pool, count + 1);
+	for (i = 0; i < count; i++) {
+		struct mailbox *box;
+		struct mailbox_status status;
+		struct mailbox_metadata metadata;
+		struct jmap_mailbox_record *rec;
+		string_t *state = t_str_new(128);
+		char sep;
+
+		info = array_idx(&infos, i);
+		box = mailbox_alloc_for_user(user, info->vname, 0);
+		if (mailbox_open(box) < 0 ||
+		    mailbox_sync(box, MAILBOX_SYNC_FLAG_FULL_READ) < 0 ||
+		    mailbox_get_status(box, STATUS_MESSAGES | STATUS_UNSEEN |
+					   STATUS_UIDVALIDITY |
+					   STATUS_HIGHESTMODSEQ, &status) < 0 ||
+		    mailbox_get_metadata(box, MAILBOX_METADATA_GUID,
+					 &metadata) < 0) {
+			*error_r = t_strdup_printf("Failed to open mailbox %s",
+						   info->vname);
+			mailbox_free(&box);
+			return -1;
+		}
+		sep = mailbox_list_get_hierarchy_sep(info->ns->list);
+		rec = array_append_space(&collected);
+		rec->id = p_strdup(pool, jmap_mailbox_id_from_guid(metadata.guid));
+		rec->name = p_strdup(pool, jmap_mailbox_basename(info->vname, sep));
+		rec->vname = p_strdup(pool, info->vname);
+		{
+			const char *role = jmap_mailbox_role_from_special_use(
+				info->special_use);
+			if (role == NULL && strcasecmp(info->vname, "INBOX") == 0)
+				role = "inbox";
+			rec->role = p_strdup(pool, role);
+		}
+		rec->total_emails = status.messages;
+		rec->unread_emails = status.unseen;
+		/* Thread count is approximated 1:1 with messages for Maildir. */
+		rec->total_threads = status.messages;
+		rec->unread_threads = status.unseen;
+		rec->is_subscribed = (info->flags & MAILBOX_SUBSCRIBED) != 0;
+		rec->readonly = mailbox_is_readonly(box);
+		rec->sep = sep;
+		rec->sort_order = i;
+		str_printfa(state, "%u:%llu:%llu", status.uidvalidity,
+			    (unsigned long long)status.highest_modseq,
+			    (unsigned long long)status.messages);
+		rec->state = p_strdup(pool, str_c(state));
+		mailbox_free(&box);
+	}
+
+	/* Resolve parentId from the parent mailbox's GUID-derived ID. */
+	count = array_count(&collected);
+	for (i = 0; i < count; i++) {
+		struct jmap_mailbox_record *rec = array_idx_modifiable(&collected, i);
+		const char *parent_vname =
+			jmap_mailbox_parent_vname(rec->vname, rec->sep);
+		unsigned int j;
+
+		if (parent_vname == NULL)
+			continue;
+		for (j = 0; j < count; j++) {
+			const struct jmap_mailbox_record *cand =
+				array_idx(&collected, j);
+			if (strcmp(cand->vname, parent_vname) == 0) {
+				rec->parent_id = cand->id;
+				break;
+			}
+		}
+	}
+
+	*records_r = collected;
+	return 0;
+}
+
+static const char *jmap_mailbox_data_state(
+	const ARRAY_TYPE(jmap_mailbox_record) *records)
+{
+	const struct jmap_mailbox_record *rec;
+	string_t *input = t_str_new(256);
+	unsigned char digest[SHA256_RESULTLEN];
+	unsigned int i;
+
+	for (i = 0; i < array_count(records); i++) {
+		rec = array_idx(records, i);
+		str_append(input, rec->id);
+		str_append_c(input, ':');
+		str_append(input, rec->state);
+		str_append_c(input, '\n');
+	}
+	sha256_get_digest(str_data(input), str_len(input), digest);
+	return binary_to_hex(digest, sizeof(digest));
+}
+
+void jmap_mailbox_get_handler(const struct jmap_dispatch_ctx *ctx,
+			      const struct json_tree_node *args,
+			      struct json_tree_node *response_args,
+			      struct json_tree *tree ATTR_UNUSED,
+			      struct json_tree_node *created_ids ATTR_UNUSED,
+			      struct json_tree_node *method_responses ATTR_UNUSED,
+			      const char *call_id ATTR_UNUSED)
+{
+	ARRAY_TYPE(jmap_mailbox_record) records;
+	ARRAY_TYPE(const_string) requested_ids;
+	const struct json_tree_node *ids_node;
+	const struct jmap_mailbox_record *rec;
+	const char *error = NULL, *id;
+	struct json_tree_node *list, *not_found;
+	unsigned int i, j;
+
+	if (ctx->mail_user == NULL) {
+		(void)json_tree_node_add_string(response_args, "type",
+			"urn:ietf:params:jmap:error:serverError");
+		return;
+	}
+	if (jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
+			       &records, &error) < 0) {
+		(void)json_tree_node_add_string(response_args, "type",
+			"urn:ietf:params:jmap:error:serverError");
+		(void)json_tree_node_add_string(response_args, "detail", error);
+		return;
+	}
+	(void)json_tree_node_add_string(response_args, "state",
+		jmap_mailbox_data_state(&records));
+	list = json_tree_node_add_array(response_args, "list");
+	not_found = json_tree_node_add_array(response_args, "notFound");
+	t_array_init(&requested_ids, 16);
+	ids_node = jmap_json_member(args, "ids");
+	if (ids_node != NULL) {
+		struct json_tree_node *child;
+		if (!json_tree_node_is_array(ids_node)) {
+			(void)json_tree_node_add_string(response_args, "type",
+				"urn:ietf:params:jmap:error:invalidRequest");
+			return;
+		}
+		for (child = json_tree_node_get_child(ids_node); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			id = jmap_json_str(child);
+			if (id != NULL)
+				array_append(&requested_ids, &id, 1);
+		}
+	}
+	for (i = 0; i < array_count(&records); i++) {
+		bool wanted = array_count(&requested_ids) == 0;
+
+		rec = array_idx(&records, i);
+		for (j = 0; j < array_count(&requested_ids); j++) {
+			const char *const *req = array_idx(&requested_ids, j);
+			if (strcmp(*req, rec->id) == 0) {
+				wanted = TRUE;
+				break;
+			}
+		}
+		if (!wanted)
+			continue;
+		{
+			struct json_tree *mbox = jmap_mailbox_serialize(rec);
+			if (mbox != NULL) {
+				(void)jmap_json_copy_node(list, NULL,
+					json_tree_get_root(mbox));
+				json_tree_unref(&mbox);
+			}
+		}
+	}
+	if (array_count(&requested_ids) > 0) {
+		for (j = 0; j < array_count(&requested_ids); j++) {
+			const char *const *req = array_idx(&requested_ids, j);
+			bool found = FALSE;
+			for (i = 0; i < array_count(&records); i++) {
+				rec = array_idx(&records, i);
+				if (strcmp(*req, rec->id) == 0) {
+					found = TRUE;
+					break;
+				}
+			}
+			if (!found)
+				(void)json_tree_node_add_string(not_found, NULL, *req);
+		}
+	}
+}

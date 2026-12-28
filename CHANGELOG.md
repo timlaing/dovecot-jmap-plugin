@@ -11,6 +11,14 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 - Initial repository scaffold: GitHub settings, pinned-action workflows,
   MkDocs documentation site, AI-agent rules, CMake build, Dovecot 2.4 module
   skeleton, CTest ABI test, and Debian packaging.
+- Dovecot 2.4 settings module (`lib25_jmap_settings.so`) with fail-closed defaults.
+- HTTP worker (`dovecot-jmap-http`) authenticating via Dovecot auth/userdb with
+  per-request privilege drop and bounded HTTP framing.
+- RFC 8620 core engine, session discovery, capability negotiation and bounded
+  Server-Sent Events state stream.
+- RFC 8621 Mailbox model over Dovecot storage with stable GUID-derived IDs,
+  special-use roles, counts and `Mailbox/get` (staged behind
+  `jmap_staged_features`).
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.

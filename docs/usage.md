@@ -31,13 +31,16 @@ account authorization. Mail and submission capabilities remain gated behind
 `POST /jmap/` accepts a JMAP request envelope with `using`, `methodCalls`,
 and optional `createdIds`. Capabilities currently implemented:
 
-| Capability                  | Methods     |
-| --------------------------- | ----------- |
-| `urn:ietf:params:jmap:core` | `Core/echo` |
+| Capability                  | Methods                |
+| --------------------------- | ---------------------- |
+| `urn:ietf:params:jmap:core` | `Core/echo`            |
+| `urn:ietf:params:jmap:mail` | `Mailbox/get` (staged) |
 
 Mail (`urn:ietf:params:jmap:mail`) and submission
-(`urn:ietf:params:jmap:submission`) capabilities are advertised when their
-methods land in R05-R09.
+(`urn:ietf:params:jmap:submission`) capabilities are staged behind
+`jmap_staged_features = yes` for synthetic conformance tests until their
+RFC 8621 method gates pass. Mailbox IDs are derived from Dovecot mailbox GUIDs,
+so they survive rename and restart without exposing filesystem paths.
 
 Errors are reported as RFC 7807/8620 problem details (`type`, `title`,
 `detail`, `status`) for HTTP-level failures and as `["error", {...}, callId]`

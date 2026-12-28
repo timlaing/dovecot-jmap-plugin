@@ -39,6 +39,24 @@ WORKER_BIN=/usr/lib/dovecot/dovecot-jmap-http
 
 chmod 0755 "$TMPDIR"
 mkdir -p "$TMPDIR/run" "$TMPDIR/mail/alice" "$TMPDIR/mail/bob" "$TMPDIR/mail/carl"
+if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
+  mkdir -p "$TMPDIR/mail/alice/"{new,cur,tmp}
+  for box in '.Sent' '.Drafts' '.Archive' '.Archive.Sub'; do
+    mkdir -p "$TMPDIR/mail/alice/$box/"{new,cur,tmp}
+  done
+  cat > "$TMPDIR/mail/alice/new/synthetic-1" <<'EOF'
+From: synthetic@example.invalid
+To: alice@example.invalid
+Subject: Synthetic fixture message
+Message-ID: <synthetic-1@example.invalid>
+Date: Mon, 28 Dec 2026 12:00:00 +0000
+
+Synthetic body for container-only tests.
+EOF
+  chown -R 1000:1000 "$TMPDIR/mail/alice"
+fi
+chown -R 1001:1001 "$TMPDIR/mail/bob"
+chown -R 1000:1000 "$TMPDIR/mail/carl"
 cat > "$TMPDIR/passdb" <<'EOF'
 alice:{PLAIN}alice-pass
 bob:{PLAIN}bob-pass
@@ -51,6 +69,10 @@ carl:x:1000:1000::TMP_MAIL/carl
 EOF
 sed -i "s|TMP_MAIL|$TMPDIR/mail|g" "$TMPDIR/userdb"
 
+STAGED_FEATURES=no
+if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
+  STAGED_FEATURES=yes
+fi
 cat > "$TMPDIR/dovecot.conf" <<EOF
 dovecot_config_version = 2.4.0
 dovecot_storage_version = 2.4.0
@@ -72,8 +94,21 @@ service auth {
 }
 mail_driver = maildir
 mail_path = $TMPDIR/mail/%{user}
+namespace inbox {
+  inbox = yes
+  mailbox Drafts {
+    special_use = \\Drafts
+  }
+  mailbox Sent {
+    special_use = \\Sent
+  }
+  mailbox Archive {
+    special_use = \\Archive
+  }
+}
 !include /etc/dovecot/conf.d/95-jmap.conf
 jmap_enabled = yes
+jmap_staged_features = $STAGED_FEATURES
 jmap_max_request_size = 4096
 jmap_auth_socket = $TMPDIR/run/auth-client
 jmap_listen = 127.0.0.1
@@ -168,7 +203,8 @@ check_status 503 alice alice-pass http://127.0.0.1:18081/jmap/
 kill "$DISABLED_WORKER" 2>/dev/null || true
 wait "$DISABLED_WORKER" 2>/dev/null || true
 
-if [[ "${JMAP_CORE_CHECKS:-0}" == "1" ]]; then
+if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
+      "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
   post_check() {
     local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
     local actual
@@ -226,6 +262,25 @@ if [[ "${JMAP_SESSION_CHECKS:-0}" == "1" ]]; then
     http://127.0.0.1:18080/jmap/eventsource/acc_unknown
 fi
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s\n' \
+if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
+  post_check 200 alice alice-pass \
+    '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Mailbox/get",{},"c1"]]}' \
+    '"totalEmails":1'
+  for field in '"role":"inbox"' '"name":"INBOX"' '"myRights"' '"parentId"' \
+               '"state"'; do
+    grep -qF "$field" "$TMPDIR/response" || {
+      printf 'FAIL Mailbox/get missing %s: %s\n' "$field" \
+        "$(cat "$TMPDIR/response")" >&2
+      exit 1
+    }
+  done
+  if grep -qF "$TMPDIR" "$TMPDIR/response"; then
+    printf 'FAIL Mailbox/get leaked filesystem path\n' >&2
+    exit 1
+  fi
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s\n' \
   "${JMAP_CORE_CHECKS:+ /core-engine}" \
-  "${JMAP_SESSION_CHECKS:+ /session}"
+  "${JMAP_SESSION_CHECKS:+ /session}" \
+  "${JMAP_MAIL_CHECKS:+ /mailbox-model}"
