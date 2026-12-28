@@ -31,3 +31,7 @@ add_test(NAME rfc8620-core-engine COMMAND test_core_engine)
 add_executable(test_session test_session.c)
 target_link_libraries(test_session PRIVATE jmap-core "${LIBDOVECOT}")
 add_test(NAME rfc8620-session COMMAND test_session)
+
+add_executable(test_mailbox test_mailbox.c)
+target_link_libraries(test_mailbox PRIVATE jmap-core "${LIBDOVECOT_STORAGE}" "${LIBDOVECOT}")
+add_test(NAME mailbox-model COMMAND test_mailbox)

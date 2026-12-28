@@ -57,9 +57,11 @@ add_library(jmap-core STATIC
     src/jmap-request.c
     src/jmap-dispatch.c
     src/jmap-session.c
-    src/jmap-routes.c)
+    src/jmap-routes.c
+    src/jmap-mailbox.c)
 target_include_directories(jmap-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(jmap-core PUBLIC jmap-settings-lib "${LIBDOVECOT}")
+target_link_libraries(jmap-core PUBLIC jmap-settings-lib
+    "${LIBDOVECOT}" "${LIBDOVECOT_STORAGE}")
 
 add_executable(dovecot-jmap-http src/jmap-worker.c)
 target_link_libraries(dovecot-jmap-http PRIVATE
