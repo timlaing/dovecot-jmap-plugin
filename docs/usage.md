@@ -42,6 +42,11 @@ Mail (`urn:ietf:params:jmap:mail`) and submission
 RFC 8621 method gates pass. Mailbox IDs are derived from Dovecot mailbox GUIDs,
 so they survive rename and restart without exposing filesystem paths.
 
+Write methods (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`) return
+per-object outcomes (`created`, `updated`, `destroyed` and corresponding
+`not*` maps), honor `ifInState` against storage-derived state, and return
+request-scoped `createdIds` per RFC 8620. Cross-account copies fail closed.
+
 Errors are reported as RFC 7807/8620 problem details (`type`, `title`,
 `detail`, `status`) for HTTP-level failures and as `["error", {...}, callId]`
 for per-method failures, preserving request order. Result references

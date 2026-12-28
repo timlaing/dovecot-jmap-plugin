@@ -211,7 +211,8 @@ wait "$DISABLED_WORKER" 2>/dev/null || true
 if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
       "${JMAP_MAIL_CHECKS:-0}" == "1" || \
       "${JMAP_BLOB_CHECKS:-0}" == "1" || \
-      "${JMAP_READ_CHECKS:-0}" == "1" ]]; then
+      "${JMAP_READ_CHECKS:-0}" == "1" || \
+      "${JMAP_WRITE_CHECKS:-0}" == "1" ]]; then
   post_check() {
     local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
     local actual
@@ -288,13 +289,16 @@ if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
   fi
 fi
 
-if [[ "${JMAP_BLOB_CHECKS:-0}" == "1" ]]; then
+if [[ "${JMAP_BLOB_CHECKS:-0}" == "1" || \
+      "${JMAP_WRITE_CHECKS:-0}" == "1" ]]; then
   printf 'machine 127.0.0.1\n  login alice\n  password alice-pass\n' \
     > "$TMPDIR/curl-netrc"
   curl --basic --netrc-file "$TMPDIR/curl-netrc" -s \
     http://127.0.0.1:18080/jmap/session > "$TMPDIR/session"
   account_id="$(grep -o 'acc_[a-f0-9]*' "$TMPDIR/session" | head -1)"
   [[ -n "$account_id" ]]
+fi
+if [[ "${JMAP_BLOB_CHECKS:-0}" == "1" ]]; then
   post_check 200 alice alice-pass \
     '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/get",{},"c1"]]}' \
     '"subject":"Synthetic fixture message"'
@@ -351,9 +355,34 @@ if [[ "${JMAP_READ_CHECKS:-0}" == "1" ]]; then
     'cannotCalculateChanges'
 fi
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s%s\n' \
+if [[ "${JMAP_WRITE_CHECKS:-0}" == "1" ]]; then
+  local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/set\",{\"create\":{\"c1\":{\"name\":\"JmapCreated\"}}},\"c1\"]]}" \
+    '"createdIds":{"c1":"mb_'
+  mb_id="$(sed -n 's/.*"createdIds":{"c1":"\([^"]*\)".*/\1/p' "$TMPDIR/response")"
+  [[ -n "$mb_id" ]]
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/get\",{\"ids\":[\"$mb_id\"]},\"c1\"]]}" \
+    '"name":"JmapCreated"'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/set\",{\"ifInState\":\"mb:deadbeef\",\"create\":{\"c1\":{\"name\":\"Nope\"}}},\"c1\"]]}" \
+    'stateMismatch'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/set\",{\"create\":{\"e1\":{\"mailboxIds\":{\"$mb_id\":true},\"subject\":\"Created via JMAP\",\"bodyValues\":{\"p1\":{\"value\":\"Synthetic created body\"}}}}},\"c1\"]]}" \
+    '"createdIds":{"e1":"em_'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/get\",{},\"c1\"]]}" \
+    '"subject":"Created via JMAP"'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/copy\",{\"fromAccountId\":\"acc_other\",\"toAccountId\":\"$account_id\",\"create\":{\"x\":{}}},\"c1\"]]}" \
+    'authorizationFail'
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s%s%s\n' \
   "${JMAP_CORE_CHECKS:+ /core-engine}" \
   "${JMAP_SESSION_CHECKS:+ /session}" \
   "${JMAP_MAIL_CHECKS:+ /mailbox-model}" \
   "${JMAP_BLOB_CHECKS:+ /email-blob}" \
-  "${JMAP_READ_CHECKS:+ /read-methods}"
+  "${JMAP_READ_CHECKS:+ /read-methods}" \
+  "${JMAP_WRITE_CHECKS:+ /write-methods}"
