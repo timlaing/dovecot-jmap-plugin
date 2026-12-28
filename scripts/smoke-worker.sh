@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Synthetic, container-only smoke test for dovecot-jmap-http.
+# Starts a disposable Dovecot auth instance and the built worker, exercises
+# disabled/unauthenticated/bad-auth/authenticated paths, then tears everything
+# down. Never uses real mailboxes, credentials or hostnames.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+TMPDIR="$(mktemp -d /tmp/jmap-worker-smoke.XXXXXX)"
+WORKER=""
+DOVECOT_STARTED=0
+trap cleanup EXIT
+
+cleanup() {
+  if [[ -n "$WORKER" ]]; then
+    kill -TERM "$WORKER" 2>/dev/null || true
+    if ! wait "$WORKER" 2>/dev/null; then
+      printf 'FAIL worker did not shut down cleanly:\n' >&2
+      cat "$TMPDIR/worker.log" >&2
+      exit 1
+    fi
+  fi
+  if [[ "$DOVECOT_STARTED" -eq 1 ]]; then
+    doveadm -c "$TMPDIR/dovecot.conf" stop >/dev/null 2>&1 || true
+  fi
+  if [[ "${JMAP_KEEP_TMP:-0}" == "1" ]]; then
+    printf 'kept synthetic fixture at %s\n' "$TMPDIR" >&2
+  else
+    rm -rf "$TMPDIR"
+  fi
+}
+
+cmake --install build --prefix /usr >/dev/null
+install -m 0644 build/lib25_jmap_settings.so /usr/lib/dovecot/modules/settings/
+install -m 0644 build/lib25_jmap_plugin.so /usr/lib/dovecot/modules/
+install -m 0644 jmap.conf /etc/dovecot/conf.d/95-jmap.conf
+WORKER_BIN=/usr/lib/dovecot/dovecot-jmap-http
+
+chmod 0755 "$TMPDIR"
+mkdir -p "$TMPDIR/run" "$TMPDIR/mail/alice" "$TMPDIR/mail/bob" "$TMPDIR/mail/carl"
+cat > "$TMPDIR/passdb" <<'EOF'
+alice:{PLAIN}alice-pass
+bob:{PLAIN}bob-pass
+carl:{PLAIN}carl-pass
+EOF
+cat > "$TMPDIR/userdb" <<'EOF'
+alice:x:1000:1000::TMP_MAIL/alice
+bob:x:1001:1001::TMP_MAIL/bob
+carl:x:1000:1000::TMP_MAIL/carl
+EOF
+sed -i "s|TMP_MAIL|$TMPDIR/mail|g" "$TMPDIR/userdb"
+
+cat > "$TMPDIR/dovecot.conf" <<EOF
+dovecot_config_version = 2.4.0
+dovecot_storage_version = 2.4.0
+base_dir = $TMPDIR/run
+log_path = $TMPDIR/dovecot.log
+info_log_path = $TMPDIR/dovecot-info.log
+debug_log_path = $TMPDIR/dovecot-debug.log
+protocols =
+passdb passwd-file {
+  passwd_file_path = $TMPDIR/passdb
+}
+userdb passwd-file {
+  passwd_file_path = $TMPDIR/userdb
+}
+service auth {
+  unix_listener auth-client {
+    mode = 0666
+  }
+}
+mail_driver = maildir
+mail_path = $TMPDIR/mail/%{user}
+!include /etc/dovecot/conf.d/95-jmap.conf
+jmap_enabled = yes
+jmap_max_request_size = 4096
+jmap_auth_socket = $TMPDIR/run/auth-client
+jmap_listen = 127.0.0.1
+jmap_port = 18080
+EOF
+
+dovecot -c "$TMPDIR/dovecot.conf"
+DOVECOT_STARTED=1
+for _ in $(seq 1 30); do
+  if [[ -S "$TMPDIR/run/auth-client" ]]; then
+    break
+  fi
+  sleep 0.1
+done
+[[ -S "$TMPDIR/run/auth-client" ]]
+
+"$WORKER_BIN" -c "$TMPDIR/dovecot.conf" > "$TMPDIR/worker.log" 2>&1 &
+WORKER=$!
+STARTED=0
+for _ in $(seq 1 30); do
+  if ! kill -0 "$WORKER" 2>/dev/null; then
+    printf 'FAIL worker exited during startup:\n' >&2
+    cat "$TMPDIR/worker.log" >&2
+    exit 1
+  fi
+  if curl -s -o /dev/null http://127.0.0.1:18080/jmap/; then
+    STARTED=1
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$STARTED" -ne 1 ]]; then
+  printf 'FAIL worker did not start:\n' >&2
+  cat "$TMPDIR/worker.log" >&2
+  exit 1
+fi
+
+check_status() {
+  local expected="$1" auth_user="$2" auth_pass="$3"
+  shift 3
+  local actual cfg=()
+  if [[ -n "$auth_user" ]]; then
+    printf 'machine 127.0.0.1\n  login %s\n  password %s\n' \
+      "$auth_user" "$auth_pass" > "$TMPDIR/curl-netrc"
+    cfg=(--netrc-file "$TMPDIR/curl-netrc")
+  fi
+  actual="$(timeout 15 curl --basic "${cfg[@]}" -s -o "$TMPDIR/response" \
+    -w '%{http_code}' "$@" || true)"
+  if [[ "$actual" != "$expected" ]]; then
+    printf 'FAIL expected HTTP %s, got %s\n' "$expected" "$actual" >&2
+    cat "$TMPDIR/response" >&2
+    cat "$TMPDIR/worker.log" >&2
+    cat "$TMPDIR/dovecot.log" >&2 || true
+    exit 1
+  fi
+}
+
+check_status 401 "" "" http://127.0.0.1:18080/jmap/
+check_status 401 alice wrong http://127.0.0.1:18080/jmap/
+check_status 501 alice alice-pass http://127.0.0.1:18080/jmap/
+check_status 501 bob bob-pass http://127.0.0.1:18080/jmap/
+# Two different accounts sharing the same service UID (alice and carl).
+check_status 501 carl carl-pass http://127.0.0.1:18080/jmap/
+# Identity cannot be spoofed by request headers.
+check_status 401 alice wrong -H 'X-JMAP-User: alice' \
+  http://127.0.0.1:18080/jmap/
+# Oversized body is rejected before storage access.
+check_status 413 alice alice-pass -H 'Content-Type: application/json' \
+  --data-binary "$(head -c 20000 /dev/zero | tr '\0' 'x')" \
+  http://127.0.0.1:18080/jmap/
+
+# Disabled worker fails closed without touching auth or storage.
+cat > "$TMPDIR/disabled.conf" <<EOF
+$(grep -v '^jmap_enabled' "$TMPDIR/dovecot.conf")
+jmap_enabled = no
+jmap_port = 18081
+EOF
+"$WORKER_BIN" -c "$TMPDIR/disabled.conf" > "$TMPDIR/worker-disabled.log" 2>&1 &
+DISABLED_WORKER=$!
+for _ in $(seq 1 30); do
+  if curl -s -o /dev/null http://127.0.0.1:18081/jmap/; then
+    break
+  fi
+  sleep 0.1
+done
+check_status 503 alice alice-pass http://127.0.0.1:18081/jmap/
+kill "$DISABLED_WORKER" 2>/dev/null || true
+wait "$DISABLED_WORKER" 2>/dev/null || true
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body\n'

@@ -15,3 +15,11 @@ target_include_directories(test_settings_abi PRIVATE "${DOVECOT_INCLUDE_DIR}")
 target_link_libraries(test_settings_abi PRIVATE "${CMAKE_DL_LIBS}")
 add_test(NAME settings-module-abi
     COMMAND test_settings_abi $<TARGET_FILE:${JMAP_SETTINGS_MODULE}>)
+
+add_executable(test_http test_http.c)
+target_link_libraries(test_http PRIVATE jmap-core "${LIBDOVECOT}")
+add_test(NAME http-parsing-and-problems COMMAND test_http)
+
+add_executable(test_auth test_auth.c)
+target_link_libraries(test_auth PRIVATE jmap-core "${LIBDOVECOT}")
+add_test(NAME auth-decoding-and-identity COMMAND test_auth)

@@ -49,14 +49,32 @@ set_target_properties(${JMAP_SETTINGS_MODULE} PROPERTIES
     PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
+add_library(jmap-core STATIC
+    src/jmap-http.c
+    src/jmap-auth.c
+    src/jmap-dispatch.c)
+target_include_directories(jmap-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(jmap-core PUBLIC jmap-settings-lib "${LIBDOVECOT}")
+
+add_executable(dovecot-jmap-http src/jmap-worker.c)
+target_link_libraries(dovecot-jmap-http PRIVATE
+    jmap-core "${LIBDOVECOT}" "${LIBDOVECOT_STORAGE}")
+set_target_properties(dovecot-jmap-http PROPERTIES
+    INSTALL_RPATH "/usr/lib/dovecot")
+
 if (JMAP_WERROR AND (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"))
     target_compile_options(${JMAP_MODULE} PRIVATE -Wall -Wextra -Werror)
     target_compile_options(${JMAP_SETTINGS_MODULE} PRIVATE -Wall -Wextra -Werror)
     target_compile_options(jmap-settings-lib PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(jmap-core PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(dovecot-jmap-http PRIVATE -Wall -Wextra -Werror)
 endif ()
 
 install(TARGETS ${JMAP_MODULE} DESTINATION /usr/lib/dovecot/modules)
 install(TARGETS ${JMAP_SETTINGS_MODULE} DESTINATION /usr/lib/dovecot/modules/settings)
+install(TARGETS dovecot-jmap-http DESTINATION /usr/lib/dovecot)
+install(FILES packaging/lintian-overrides
+    DESTINATION /usr/share/lintian/overrides RENAME dovecot-jmap-plugin)
 install(FILES jmap.conf DESTINATION /etc/dovecot/conf.d RENAME 95-jmap.conf)
 install(FILES LICENSE DESTINATION /usr/share/doc/dovecot-jmap-plugin RENAME copyright)
 

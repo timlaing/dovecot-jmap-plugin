@@ -1,0 +1,496 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2026 Tim Laing
+ */
+
+#include "lib.h"
+#include "array.h"
+#include "auth-client.h"
+#include "child-wait.h"
+#include "ioloop.h"
+#include "iostream.h"
+#include "istream.h"
+#include "master-service.h"
+#include "master-service-settings.h"
+#include "mail-storage-service.h"
+#include "mail-user.h"
+#include "net.h"
+#include "settings.h"
+#include "str.h"
+#include "jmap-auth.h"
+#include "jmap-http.h"
+#include "jmap-settings.h"
+#include "jmap-worker.h"
+
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+struct jmap_conn {
+	struct jmap_conn *next;
+	pool_t pool;
+	int fd;
+	struct istream *input;
+	struct ostream *output;
+	struct io *io;
+	struct timeout *timeout;
+	string_t *buf;
+	struct jmap_http_request req;
+	bool req_ready;
+	struct auth_client_request *auth_req;
+};
+
+static struct {
+	struct master_service *service;
+	const struct jmap_settings *settings;
+	const struct master_service_settings *mss;
+	struct auth_client *auth;
+	struct mail_storage_service_ctx *storage_ctx;
+	struct child_wait *child_wait;
+	int listen_fd;
+	struct io *listen_io;
+	struct jmap_conn *conns;
+	unsigned int conn_count;
+	unsigned int child_count;
+} worker;
+
+static void conn_destroy(struct jmap_conn *conn)
+{
+	struct jmap_conn **p = &worker.conns;
+
+	while (*p != NULL) {
+		if (*p == conn) {
+			*p = conn->next;
+			break;
+		}
+		p = &(*p)->next;
+	}
+	if (conn->auth_req != NULL)
+		auth_client_request_abort(&conn->auth_req, "connection closed");
+	if (conn->timeout != NULL)
+		timeout_remove(&conn->timeout);
+	if (conn->io != NULL)
+		io_remove(&conn->io);
+	if (conn->output != NULL)
+		o_stream_unref(&conn->output);
+	if (conn->input != NULL)
+		i_stream_unref(&conn->input);
+	if (conn->fd >= 0) {
+		if (close(conn->fd) < 0)
+			i_error("close(connection): %m");
+	}
+	pool_unref(&conn->pool);
+	worker.conn_count--;
+}
+
+static void conn_persist_request(struct jmap_conn *conn)
+{
+	unsigned int i;
+
+	conn->req.method = p_strdup(conn->pool, conn->req.method);
+	conn->req.target = p_strdup(conn->pool, conn->req.target);
+	conn->req.version = p_strdup(conn->pool, conn->req.version);
+	for (i = 0; i < conn->req.header_count; i++) {
+		conn->req.headers[i].name =
+			p_strdup(conn->pool, conn->req.headers[i].name);
+		conn->req.headers[i].value =
+			p_strdup(conn->pool, conn->req.headers[i].value);
+	}
+	if (conn->req.body_len > 0) {
+		char *body = p_malloc(conn->pool, conn->req.body_len + 1);
+		memcpy(body, conn->req.body, conn->req.body_len);
+		body[conn->req.body_len] = '\0';
+		conn->req.body = body;
+	}
+}
+
+static void conn_send_problem(struct jmap_conn *conn, unsigned int status,
+			      const char *type, const char *title,
+			      const char *detail, const char *extra_headers)
+{
+	jmap_http_write_problem(conn->output, status, type, title, detail,
+				extra_headers);
+	jmap_audit(worker.settings, "-", conn->req.method == NULL ? "-" :
+		   conn->req.method, "http", "error", status, 0);
+}
+
+static void child_reaped(const struct child_wait_status *status,
+			 void *context ATTR_UNUSED)
+{
+	worker.child_count--;
+	if (WIFEXITED(status->status) && WEXITSTATUS(status->status) == 0)
+		return;
+	i_warning("jmap storage child pid=%s exited with status=%d",
+		  dec2str(status->pid), status->status);
+}
+
+static void child_close_privileged_fds(struct jmap_conn *keep)
+{
+	struct jmap_conn *c;
+
+	/* Never call io_remove()/timeout_remove()/auth_client_deinit() here:
+	   the forked child shares the parent's epoll instance and auth-client
+	   connection, so those calls would unregister the parent's descriptors.
+	   Closing the child's fd copies is safe and _exit() closes the rest. */
+	if (worker.listen_fd >= 0) {
+		if (close(worker.listen_fd) < 0)
+			i_error("close(listener): %m");
+		worker.listen_fd = -1;
+	}
+	for (c = worker.conns; c != NULL; c = c->next) {
+		if (c == keep)
+			continue;
+		if (c->fd >= 0) {
+			if (close(c->fd) < 0)
+				i_error("close(connection): %m");
+			c->fd = -1;
+		}
+	}
+}
+
+static void conn_fork_and_handle(struct jmap_conn *conn,
+				 const struct jmap_identity *identity)
+{
+	struct mail_storage_service_input input;
+	struct mail_user *mail_user = NULL;
+	const char *error = NULL;
+	pid_t pid;
+
+	pid = fork();
+	if (pid < 0) {
+		conn_send_problem(conn, 500,
+			"urn:ietf:params:jmap:error:serverError",
+			"Internal Error", "Unable to start storage process", NULL);
+		return;
+	}
+	if (pid > 0) {
+		worker.child_count++;
+		child_wait_add_pid(worker.child_wait, pid);
+		conn_destroy(conn);
+		return;
+	}
+
+	/* Storage child: detach from the parent's ioloop (which shares its
+	   epoll instance) and close privileged descriptor copies before any
+	   storage I/O. */
+	child_close_privileged_fds(conn);
+	{
+		struct ioloop *child_ioloop = io_loop_create();
+		io_loop_set_current(child_ioloop);
+	}
+	memset(&input, 0, sizeof(input));
+	input.service = "jmap";
+	input.protocol = "jmap";
+	input.username = identity->username;
+
+	if (mail_storage_service_lookup_next(worker.storage_ctx, &input,
+					      &mail_user, &error) <= 0) {
+		i_error("jmap storage initialization failed for user=%s: %s",
+			identity->username, error == NULL ? "unknown" : error);
+		jmap_http_write_problem(conn->output, 403,
+			"urn:ietf:params:jmap:error:authorizationFail",
+			"Authorization Failed",
+			"Unable to initialize storage for the authenticated account",
+			NULL);
+		i_info("jmap audit outcome=storage_init_failed status=403");
+		_exit(1);
+	}
+
+	{
+		struct jmap_request_context ctx;
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.settings = worker.settings;
+		ctx.req = &conn->req;
+		ctx.identity = identity;
+		ctx.mail_user = mail_user;
+		ctx.output = conn->output;
+		ctx.request_id = "-";
+		jmap_worker_handle(&ctx);
+	}
+	mail_user_unref(&mail_user);
+	o_stream_unref(&conn->output);
+	i_stream_unref(&conn->input);
+	if (conn->fd >= 0)
+		(void)close(conn->fd);
+	_exit(0);
+}
+
+static void auth_callback(struct auth_client_request *request ATTR_UNUSED,
+			  enum auth_request_status status,
+			  const char *data_base64 ATTR_UNUSED,
+			  const char *const *args, void *context)
+{
+	struct jmap_conn *conn = context;
+	struct jmap_identity identity;
+	const char *error = NULL;
+
+	conn->auth_req = NULL;
+	if (status != AUTH_REQUEST_STATUS_OK) {
+		conn_send_problem(conn, 401,
+			"urn:ietf:params:jmap:error:authenticationFail",
+			"Authentication Failed", "Invalid credentials",
+			"WWW-Authenticate: Basic realm=\"JMAP\"\r\n");
+		conn_destroy(conn);
+		return;
+	}
+	if (!jmap_auth_identity_from_args(args, conn->pool, &identity, &error)) {
+		conn_send_problem(conn, 401,
+			"urn:ietf:params:jmap:error:authenticationFail",
+			"Authentication Failed", "No canonical user from userdb",
+			"WWW-Authenticate: Basic realm=\"JMAP\"\r\n");
+		conn_destroy(conn);
+		return;
+	}
+	conn_fork_and_handle(conn, &identity);
+}
+
+static bool conn_start_auth(struct jmap_conn *conn)
+{
+	const char *auth_hdr, *user, *password, *error;
+	struct auth_request_info info;
+
+	auth_hdr = jmap_http_find_header(&conn->req, "Authorization");
+	if (!jmap_auth_basic_decode(auth_hdr, conn->pool, &user, &password,
+				    &error)) {
+		conn_send_problem(conn, 401,
+			"urn:ietf:params:jmap:error:authenticationFail",
+			"Authentication Failed", error,
+			"WWW-Authenticate: Basic realm=\"JMAP\"\r\n");
+		return FALSE;
+	}
+	memset(&info, 0, sizeof(info));
+	info.mech = "PLAIN";
+	info.protocol = "jmap";
+	info.initial_resp_base64 =
+		jmap_auth_plain_response_base64(conn->pool, user, password);
+	conn->auth_req = auth_client_request_new(worker.auth, &info,
+						 auth_callback, conn);
+	if (conn->auth_req == NULL) {
+		conn_send_problem(conn, 503,
+			"urn:ietf:params:jmap:error:authOutage",
+			"Authentication Unavailable",
+			"Dovecot authentication service is unavailable", NULL);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static void conn_input(struct jmap_conn *conn)
+{
+	const char *data;
+	size_t size, total;
+	const char *error = NULL;
+	enum jmap_http_parse_result result;
+
+	timeout_reset(conn->timeout);
+	if (i_stream_read(conn->input) < 0) {
+		conn_destroy(conn);
+		return;
+	}
+	data = (const char *)i_stream_get_data(conn->input, &size);
+	if (data == NULL || size == 0) {
+		if (conn->input->eof)
+			conn_destroy(conn);
+		return;
+	}
+	if (size > worker.settings->jmap_max_request_size +
+	    JMAP_HTTP_MAX_REQUEST_LINE +
+	    JMAP_HTTP_MAX_HEADERS * JMAP_HTTP_MAX_HEADER_LINE) {
+		conn_send_problem(conn, 413,
+			"urn:ietf:params:jmap:error:limit",
+			"Request Too Large", "HTTP request exceeds configured bounds",
+			NULL);
+		conn_destroy(conn);
+		return;
+	}
+	T_BEGIN {
+		result = jmap_http_parse(data, size,
+			(size_t)worker.settings->jmap_max_request_size,
+			&conn->req, &total, &error);
+		if (result == JMAP_HTTP_ERROR) {
+			const char *msg = p_strdup(conn->pool, error);
+			bool limit = strstr(msg, "limit") != NULL ||
+				strstr(msg, "too long") != NULL;
+			conn_send_problem(conn, limit ? 413 : 400,
+				limit ? "urn:ietf:params:jmap:error:limit" :
+					"urn:ietf:params:jmap:error:invalidRequest",
+				limit ? "Request Too Large" : "Invalid Request",
+				msg, NULL);
+			conn_destroy(conn);
+		} else if (result == JMAP_HTTP_OK) {
+			i_stream_skip(conn->input, total);
+			conn_persist_request(conn);
+			conn->req_ready = TRUE;
+			io_remove(&conn->io);
+			if (strcmp(conn->req.method, "POST") != 0 &&
+			    strcmp(conn->req.method, "GET") != 0 &&
+			    strcmp(conn->req.method, "HEAD") != 0) {
+				conn_send_problem(conn, 405,
+					"urn:ietf:params:jmap:error:invalidRequest",
+					"Method Not Allowed", NULL, NULL);
+				conn_destroy(conn);
+			} else if (!worker.settings->jmap_enabled) {
+				conn_send_problem(conn, 503,
+					"urn:ietf:params:jmap:error:disabled",
+					"Service Unavailable",
+					"JMAP is disabled by configuration", NULL);
+				conn_destroy(conn);
+			} else {
+				(void)conn_start_auth(conn);
+			}
+		}
+	} T_END;
+}
+
+static void conn_timeout_cb(struct jmap_conn *conn)
+{
+	conn_send_problem(conn, 408,
+		"urn:ietf:params:jmap:error:timeout",
+		"Request Timeout", "Request timed out", NULL);
+	conn_destroy(conn);
+}
+
+static void accept_connections(void *context ATTR_UNUSED)
+{
+	struct ip_addr addr;
+	in_port_t port;
+	int fd, client_fd;
+	struct jmap_conn *conn;
+	pool_t pool;
+
+	for (;;) {
+		fd = net_accept(worker.listen_fd, &addr, &port);
+		if (fd < 0) {
+			if (NET_ACCEPT_ENOCONN(errno))
+				break;
+			i_error("net_accept(): %m");
+			break;
+		}
+		if (worker.conn_count >= worker.settings->jmap_max_concurrent_requests) {
+			struct istream *in = i_stream_create_fd_autoclose(&fd, 4096);
+			struct ostream *out = o_stream_create_fd_autoclose(&fd, 4096);
+			jmap_http_write_problem(out, 503,
+				"urn:ietf:params:jmap:error:limit",
+				"Too Many Requests", "Concurrency limit reached", NULL);
+			o_stream_unref(&out);
+			i_stream_unref(&in);
+			continue;
+		}
+		net_set_nonblock(fd, TRUE);
+		client_fd = fd;
+		pool = pool_alloconly_create("jmap connection", 8192);
+		conn = p_new(pool, struct jmap_conn, 1);
+		conn->pool = pool;
+		conn->fd = -1; /* owned by io_stream_create_fd_autoclose() */
+		io_stream_create_fd_autoclose(&fd, 8192, 16384,
+					      &conn->input, &conn->output);
+		conn->timeout = timeout_add(worker.settings->jmap_io_timeout_msecs,
+					    conn_timeout_cb, conn);
+		conn->io = io_add(client_fd, IO_READ, conn_input, conn);
+		conn->next = worker.conns;
+		worker.conns = conn;
+		worker.conn_count++;
+	}
+}
+
+static const char *get_auth_socket_path(void)
+{
+	const char *path;
+
+	if (worker.settings->jmap_auth_socket[0] != '\0')
+		return worker.settings->jmap_auth_socket;
+	path = worker.mss->auth_master_socket_path;
+	if (path != NULL && strstr(path, "/auth-master") != NULL)
+		return t_strconcat(
+			t_strndup(path, (size_t)(strstr(path, "/auth-master") - path)),
+			"/auth-client", NULL);
+	return "/run/dovecot/auth-client";
+}
+
+static void killed_callback(void *context ATTR_UNUSED)
+{
+	io_loop_stop(current_ioloop);
+}
+
+static void settings_init(void)
+{
+	const char *error = NULL;
+	struct event *event = event_create(master_service_get_event(worker.service));
+
+	event_add_str(event, "protocol", "jmap");
+	if (settings_get(event, &jmap_setting_parser_info, 0,
+			 &worker.settings, &error) < 0) {
+		i_warning("jmap settings not found (%s), using defaults",
+			  error == NULL ? "unknown error" : error);
+		pool_t pool = pool_alloconly_create("jmap settings", 4096);
+		worker.settings = settings_defaults_dup(pool,
+			&jmap_setting_parser_info);
+	}
+	event_unref(&event);
+}
+
+int main(int argc, char **argv)
+{
+	struct ip_addr ip;
+	in_port_t port;
+	const char *auth_socket;
+	int c;
+
+	memset(&worker, 0, sizeof(worker));
+	worker.service = master_service_init("jmap",
+		MASTER_SERVICE_FLAG_STANDALONE, &argc, &argv, "");
+	while ((c = master_getopt(worker.service)) > 0) {
+		i_fatal("unsupported option: -%c", c);
+	}
+	/* Dovecot's event callback attaches SETTINGS_EVENT_ROOT to new root
+	   events via the global master_service pointer. */
+	master_service = worker.service;
+	master_service_init_finish(worker.service);
+	master_service_set_killed_callback(worker.service, killed_callback, NULL);
+	if (master_service_settings_read_simple(worker.service, NULL) < 0)
+		i_fatal("failed to read Dovecot configuration");
+	worker.mss = master_service_get_service_settings(worker.service);
+	settings_init();
+
+	child_wait_init();
+	worker.child_wait = child_wait_new(child_reaped, NULL);
+
+	auth_socket = get_auth_socket_path();
+	worker.auth = auth_client_init(auth_socket, getpid(), FALSE);
+	auth_client_set_connect_timeout(worker.auth,
+		worker.settings->jmap_io_timeout_msecs);
+	auth_client_connect(worker.auth);
+
+	worker.storage_ctx = mail_storage_service_init(worker.service,
+		MAIL_STORAGE_SERVICE_FLAG_USERDB_LOOKUP);
+
+	if (net_addr2ip(worker.settings->jmap_listen, &ip) != 0)
+		i_fatal("invalid jmap_listen address: '%s'",
+			worker.settings->jmap_listen);
+	port = worker.settings->jmap_port;
+	worker.listen_fd = net_listen(&ip, &port, 64);
+	if (worker.listen_fd < 0)
+		i_fatal("net_listen(%s:%u) failed: %m",
+			worker.settings->jmap_listen, port);
+	net_set_nonblock(worker.listen_fd, TRUE);
+	worker.listen_io = io_add(worker.listen_fd, IO_READ,
+				  accept_connections, NULL);
+
+	i_info("dovecot-jmap-http listening on %s:%u (enabled=%s, auth=%s)",
+	       worker.settings->jmap_listen, port,
+	       worker.settings->jmap_enabled ? "yes" : "no", auth_socket);
+	io_loop_run(current_ioloop);
+
+	io_remove(&worker.listen_io);
+	if (close(worker.listen_fd) < 0)
+		i_error("close(listener): %m");
+	mail_storage_service_deinit(&worker.storage_ctx);
+	auth_client_deinit(&worker.auth);
+	child_wait_deinit();
+	master_service_deinit(&worker.service);
+	return 0;
+}
