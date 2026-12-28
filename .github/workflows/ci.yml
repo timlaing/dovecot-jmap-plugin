@@ -53,8 +53,8 @@ jobs:
           set -euo pipefail
           dpkg --install dist/*.deb
           scripts/check-doveconf.sh
-      - name: Synthetic HTTP auth and core engine smoke test
-        run: JMAP_CORE_CHECKS=1 scripts/smoke-worker.sh
+      - name: Synthetic HTTP auth, core and session smoke test
+        run: JMAP_CORE_CHECKS=1 JMAP_SESSION_CHECKS=1 scripts/smoke-worker.sh
 
   unit-tests:
     name: unit-tests (dovecot-2.4)

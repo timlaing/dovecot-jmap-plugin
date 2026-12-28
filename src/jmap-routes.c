@@ -1,0 +1,128 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2026 Tim Laing
+ */
+
+#include "lib.h"
+#include "str.h"
+#include "jmap-dispatch.h"
+#include "jmap-errors.h"
+#include "jmap-json.h"
+#include "jmap-request.h"
+#include "jmap-session.h"
+#include "jmap-worker.h"
+
+#include <string.h>
+
+static const char *jmap_route_path(const char *target)
+{
+	const char *query = strchr(target, '?');
+
+	return query == NULL ? target : t_strndup(target, (size_t)(query - target));
+}
+
+static void jmap_send_json(struct ostream *output, unsigned int status,
+			   const char *reason, struct json_tree *tree)
+{
+	const char *text = jmap_json_to_text(tree);
+
+	jmap_http_write_response(output, status, reason,
+		"application/json; charset=utf-8", text, strlen(text), NULL);
+}
+
+static void jmap_handle_eventsource(struct jmap_request_context *ctx,
+				    const char *path)
+{
+	const char *prefix = ctx->settings->jmap_url_prefix;
+	const char *expected = t_strconcat(prefix, "eventsource/",
+		jmap_account_id(ctx->identity->username), NULL);
+	const char *state = jmap_session_state(ctx->settings,
+					       ctx->identity->username);
+	string_t *body = t_str_new(256);
+	string_t *headers = t_str_new(128);
+
+	if (strcmp(path, expected) != 0) {
+		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
+			"Unknown event stream account", NULL);
+		return;
+	}
+	str_append(headers, "Cache-Control: no-cache\r\n");
+	str_append(headers, "X-Accel-Buffering: no\r\n");
+	str_printfa(body, "retry: 30000\r\nevent: state\r\ndata: {\"state\":\"%s\"}\r\n\r\n",
+		    state);
+	jmap_http_write_response(ctx->output, 200, "OK",
+		"text/event-stream; charset=utf-8", str_c(body), str_len(body),
+		str_c(headers));
+}
+
+void jmap_worker_handle(struct jmap_request_context *ctx)
+{
+	const char *path = jmap_route_path(ctx->req->target);
+	const char *prefix = ctx->settings->jmap_url_prefix;
+	const char *well_known = JMAP_WELL_KNOWN_PATH;
+	const char *session_path = t_strconcat(prefix, "session", NULL);
+	const char *eventsource_prefix = t_strconcat(prefix, "eventsource/", NULL);
+
+	if (strcmp(ctx->req->method, "GET") == 0 &&
+	    strcmp(path, well_known) == 0) {
+		string_t *headers = t_str_new(128);
+		str_printfa(headers, "Location: %s\r\n", session_path);
+		jmap_http_write_response(ctx->output, 302, "Found",
+			"text/plain; charset=utf-8", "", 0, str_c(headers));
+	} else if (strcmp(ctx->req->method, "GET") == 0 &&
+		   strcmp(path, session_path) == 0) {
+		struct json_tree *tree = jmap_session_build(ctx->settings,
+			ctx->identity->username);
+		if (tree == NULL) {
+			jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
+				"Unable to build session object", NULL);
+			return;
+		}
+		jmap_send_json(ctx->output, 200, "OK", tree);
+		json_tree_unref(&tree);
+	} else if (strcmp(ctx->req->method, "GET") == 0 &&
+		   strncmp(path, eventsource_prefix,
+			   strlen(eventsource_prefix)) == 0) {
+		jmap_handle_eventsource(ctx, path);
+	} else if (strcmp(ctx->req->method, "POST") == 0 &&
+		   strcmp(path, prefix) == 0) {
+		struct jmap_dispatch_ctx dctx;
+		struct json_tree *response = NULL;
+		unsigned int status;
+
+		dctx.settings = ctx->settings;
+		dctx.identity = ctx->identity;
+		dctx.mail_user = ctx->mail_user;
+		status = jmap_core_handle_request(&dctx, ctx->req->body,
+			ctx->req->body_len,
+			jmap_server_capabilities(ctx->settings),
+			&response);
+		if (response == NULL) {
+			jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
+				"Unable to build response", NULL);
+			return;
+		}
+		jmap_send_json(ctx->output, status,
+			status == 200 ? "OK" : "Invalid Request", response);
+		json_tree_unref(&response);
+	} else {
+		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
+			"No JMAP endpoint at this path", NULL);
+	}
+}
+
+void jmap_audit(const struct jmap_settings *settings, const char *request_id,
+		const char *method, const char *route, const char *outcome,
+		unsigned int status, unsigned long duration_msecs)
+{
+	if (!settings->jmap_audit_log)
+		return;
+	i_info("jmap audit request_id=%s method=%s route=%s outcome=%s "
+	       "status=%u duration_msecs=%lu",
+	       request_id == NULL ? "-" : request_id,
+	       method == NULL ? "-" : method,
+	       route == NULL ? "unknown" : route,
+	       outcome == NULL ? "-" : outcome,
+	       status, duration_msecs);
+}

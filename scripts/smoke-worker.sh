@@ -132,8 +132,9 @@ check_status() {
 }
 
 GET_EXPECT=501
-if [[ "${JMAP_CORE_CHECKS:-0}" == "1" ]]; then
-  GET_EXPECT=400
+if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
+      "${JMAP_SESSION_CHECKS:-0}" == "1" ]]; then
+  GET_EXPECT=404
 fi
 check_status 401 "" "" http://127.0.0.1:18080/jmap/
 check_status 401 alice wrong http://127.0.0.1:18080/jmap/
@@ -194,5 +195,37 @@ if [[ "${JMAP_CORE_CHECKS:-0}" == "1" ]]; then
     'unknownMethod'
 fi
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s\n' \
-  "${JMAP_CORE_CHECKS:+ /core-engine}"
+if [[ "${JMAP_SESSION_CHECKS:-0}" == "1" ]]; then
+  printf 'machine 127.0.0.1\n  login alice\n  password alice-pass\n' \
+    > "$TMPDIR/curl-netrc"
+  netrc=(--netrc-file "$TMPDIR/curl-netrc")
+  check_status 401 "" "" http://127.0.0.1:18080/.well-known/jmap
+  loc="$(timeout 15 curl --basic "${netrc[@]}" -s -D - -o /dev/null \
+    http://127.0.0.1:18080/.well-known/jmap || true)"
+  if ! grep -qi '^HTTP/1.1 302 ' <<< "$loc" || \
+     ! grep -qi '^Location: /jmap/session' <<< "$loc"; then
+    printf 'FAIL well-known redirect:\n%s\n' "$loc" >&2
+    exit 1
+  fi
+  check_status 200 alice alice-pass http://127.0.0.1:18080/jmap/session
+  for field in '"capabilities"' '"accounts"' '"primaryAccounts"' \
+               '"apiUrl"' '"downloadUrl"' '"uploadUrl"' \
+               '"eventSourceUrl"' '"state"' '"username":"alice"'; do
+    grep -qF "$field" "$TMPDIR/response" || {
+      printf 'FAIL session missing %s: %s\n' "$field" \
+        "$(cat "$TMPDIR/response")" >&2
+      exit 1
+    }
+  done
+  account_id="$(grep -o 'acc_[a-f0-9]*' "$TMPDIR/response" | head -1)"
+  [[ -n "$account_id" ]]
+  check_status 200 alice alice-pass \
+    "http://127.0.0.1:18080/jmap/eventsource/$account_id"
+  grep -qF 'event: state' "$TMPDIR/response"
+  check_status 404 alice alice-pass \
+    http://127.0.0.1:18080/jmap/eventsource/acc_unknown
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s\n' \
+  "${JMAP_CORE_CHECKS:+ /core-engine}" \
+  "${JMAP_SESSION_CHECKS:+ /session}"

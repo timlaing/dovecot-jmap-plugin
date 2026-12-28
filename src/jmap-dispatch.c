@@ -8,7 +8,6 @@
 #include "str.h"
 #include "jmap-dispatch.h"
 #include "jmap-request.h"
-#include "jmap-worker.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -284,51 +283,3 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 	return 200;
 }
 
-void jmap_worker_handle(struct jmap_request_context *ctx)
-{
-	struct jmap_dispatch_ctx dctx;
-	struct json_tree *response = NULL;
-	static const char *const capabilities[] = {
-		JMAP_CORE_CAPABILITY,
-		NULL
-	};
-	unsigned int status;
-	const char *text;
-
-	dctx.settings = ctx->settings;
-	dctx.identity = ctx->identity;
-	dctx.mail_user = ctx->mail_user;
-	status = jmap_core_handle_request(&dctx, ctx->req->body,
-					  ctx->req->body_len,
-					  capabilities, &response);
-	if (response == NULL) {
-		jmap_http_write_problem(ctx->output, 500,
-			"urn:ietf:params:jmap:error:serverError",
-			"Internal Error", "Unable to build response", NULL);
-		return;
-	}
-	text = jmap_json_to_text(response);
-	jmap_http_write_response(ctx->output, status,
-				status == 200 ? "OK" : "Invalid Request",
-				status == 200 ? "application/json; charset=utf-8" :
-					"application/problem+json; charset=utf-8",
-				text, strlen(text), NULL);
-	json_tree_unref(&response);
-}
-
-void jmap_audit(const struct jmap_settings *settings, const char *request_id,
-		const char *method, const char *route, const char *outcome,
-		unsigned int status, unsigned long duration_msecs)
-{
-	if (!settings->jmap_audit_log)
-		return;
-	/* route is a static category chosen by the server; untrusted URL
-	   components, request headers and message bodies are never logged. */
-	i_info("jmap audit request_id=%s method=%s route=%s outcome=%s "
-	       "status=%u duration_msecs=%lu",
-	       request_id == NULL ? "-" : request_id,
-	       method == NULL ? "-" : method,
-	       route == NULL ? "unknown" : route,
-	       outcome == NULL ? "-" : outcome,
-	       status, duration_msecs);
-}
