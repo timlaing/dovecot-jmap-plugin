@@ -27,3 +27,7 @@ add_test(NAME auth-decoding-and-identity COMMAND test_auth)
 add_executable(test_core_engine test_core_engine.c)
 target_link_libraries(test_core_engine PRIVATE jmap-core "${LIBDOVECOT}")
 add_test(NAME rfc8620-core-engine COMMAND test_core_engine)
+
+add_executable(test_session test_session.c)
+target_link_libraries(test_session PRIVATE jmap-core "${LIBDOVECOT}")
+add_test(NAME rfc8620-session COMMAND test_session)
