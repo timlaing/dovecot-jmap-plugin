@@ -64,7 +64,8 @@ add_library(jmap-core STATIC
     src/jmap-state.c
     src/jmap-read-methods.c
     src/jmap-write-methods.c
-    src/jmap-submission.c)
+    src/jmap-submission.c
+    src/jmap-filter.c)
 target_include_directories(jmap-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(jmap-core PUBLIC jmap-settings-lib
     "${LIBDOVECOT}" "${LIBDOVECOT_STORAGE}")

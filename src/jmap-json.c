@@ -59,9 +59,11 @@ bool jmap_json_parse(const char *data, size_t size,
 		     struct json_tree **tree_r, const char **error_r)
 {
 	struct json_tree *tree = NULL;
-	const char *parse_error = NULL;
+	const char *parse_error = NULL, *ignored = NULL;
 
 	*tree_r = NULL;
+	if (error_r == NULL)
+		error_r = &ignored;
 	if (data == NULL || size == 0) {
 		*error_r = "empty JSON input";
 		return FALSE;

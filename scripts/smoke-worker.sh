@@ -74,13 +74,8 @@ carl:x:1000:1000::TMP_MAIL/carl
 EOF
 sed -i "s|TMP_MAIL|$TMPDIR/mail|g" "$TMPDIR/userdb"
 
-STAGED_FEATURES=no
 SUBMISSION_SINK=""
-if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
-  STAGED_FEATURES=yes
-fi
 if [[ "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
-  STAGED_FEATURES=yes
   SUBMISSION_SINK="127.0.0.1:2525"
   build/smtp-sink 2525 "$TMPDIR/captured.eml" > "$TMPDIR/sink.log" 2>&1 &
   SINK=$!
@@ -121,7 +116,6 @@ namespace inbox {
 }
 !include /etc/dovecot/conf.d/95-jmap.conf
 jmap_enabled = yes
-jmap_staged_features = $STAGED_FEATURES
 jmap_submission_sink = $SUBMISSION_SINK
 jmap_max_request_size = 4096
 jmap_auth_socket = $TMPDIR/run/auth-client
@@ -226,7 +220,8 @@ if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
       "${JMAP_BLOB_CHECKS:-0}" == "1" || \
       "${JMAP_READ_CHECKS:-0}" == "1" || \
       "${JMAP_WRITE_CHECKS:-0}" == "1" || \
-      "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
+      "${JMAP_SUBMISSION_CHECKS:-0}" == "1" || \
+      "${JMAP_FILTER_CHECKS:-0}" == "1" ]]; then
   post_check() {
     local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
     local actual
@@ -418,11 +413,31 @@ if [[ "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
     'Submission rejected by sink'
 fi
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s%s%s%s\n' \
+if [[ "${JMAP_FILTER_CHECKS:-0}" == "1" ]]; then
+  local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"filter\":{\"operator\":\"and\",\"conditions\":[{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"Fixture\"},{\"field\":\"size\",\"operator\":\"gt\",\"value\":\"0\"}]}},\"c1\"]]}" \
+    '"total":1'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"filter\":{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"nonexistent\"}},\"c1\"]]}" \
+    '"total":0'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/query\",{\"filter\":{\"field\":\"role\",\"operator\":\"eq\",\"value\":\"inbox\"}},\"c1\"]]}" \
+    '"total":1'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"SearchSnippet/get\",{\"filter\":{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"Fixture\"}},\"c1\"]]}" \
+    '"subject"'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"filter\":{\"operator\":\"and\",\"conditions\":[{\"field\":\"size\",\"operator\":\"gt\",\"value\":\"0\"}]}},\"c1\"]]}" \
+    'invalid FilterOperator'
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s%s%s%s%s\n' \
   "${JMAP_CORE_CHECKS:+ /core-engine}" \
   "${JMAP_SESSION_CHECKS:+ /session}" \
   "${JMAP_MAIL_CHECKS:+ /mailbox-model}" \
   "${JMAP_BLOB_CHECKS:+ /email-blob}" \
   "${JMAP_READ_CHECKS:+ /read-methods}" \
   "${JMAP_WRITE_CHECKS:+ /write-methods}" \
-  "${JMAP_SUBMISSION_CHECKS:+ /submission}"
+  "${JMAP_SUBMISSION_CHECKS:+ /submission}" \
+  "${JMAP_FILTER_CHECKS:+ /filter}"

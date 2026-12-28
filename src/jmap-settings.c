@@ -21,7 +21,6 @@ static const struct jmap_settings jmap_default_settings = {
 	.jmap_submission_sink = "",
 	.jmap_io_timeout_msecs = JMAP_DEFAULT_IO_TIMEOUT_MSECS,
 	.jmap_audit_log = TRUE,
-	.jmap_staged_features = FALSE,
 };
 
 bool jmap_settings_check(void *set, pool_t pool ATTR_UNUSED,
@@ -101,7 +100,6 @@ static const struct setting_define jmap_setting_defines[] = {
 	DEF(STR("jmap_submission_sink", jmap_submission_sink, struct jmap_settings)),
 	DEF(UINT("jmap_io_timeout_msecs", jmap_io_timeout_msecs, struct jmap_settings)),
 	DEF(BOOL("jmap_audit_log", jmap_audit_log, struct jmap_settings)),
-	DEF(BOOL("jmap_staged_features", jmap_staged_features, struct jmap_settings)),
 	SETTING_DEFINE_LIST_END
 };
 

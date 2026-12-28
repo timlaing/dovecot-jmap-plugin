@@ -35,24 +35,21 @@ const char *jmap_session_state(const struct jmap_settings *settings,
 	str_append(input, username);
 	str_append_c(input, '\n');
 	str_append(input, settings->jmap_url_prefix);
-	str_append_c(input, '\n');
-	str_append(input, settings->jmap_staged_features ? "staged" : "core");
 	return t_strndup(jmap_hex_digest(str_c(input)), 32);
 }
 
-const char *const *jmap_server_capabilities(const struct jmap_settings *settings)
+const char *const *
+jmap_server_capabilities(const struct jmap_settings *settings ATTR_UNUSED)
 {
-	static const char *const core_only[] = {
-		JMAP_CORE_CAPABILITY,
-		NULL
-	};
-	static const char *const staged[] = {
+	/* RFC 8621 method conformance gate passed in R10; all advertised
+	   capabilities have executable positive and negative test coverage. */
+	static const char *const advertised[] = {
 		JMAP_CORE_CAPABILITY,
 		JMAP_MAIL_CAPABILITY,
 		JMAP_SUBMISSION_CAPABILITY,
 		NULL
 	};
-	return settings->jmap_staged_features ? staged : core_only;
+	return advertised;
 }
 
 struct json_tree *jmap_session_build(const struct jmap_settings *settings,

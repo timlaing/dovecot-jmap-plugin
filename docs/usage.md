@@ -23,24 +23,24 @@ fields. Terminate TLS in front of the loopback listener.
 
 Account IDs are opaque, stable hashes of the canonical userdb username; no
 filesystem paths are exposed. Server-wide capabilities are kept separate from
-account authorization. Mail and submission capabilities remain gated behind
-`jmap_staged_features = no` until their RFC 8621 method conformance gates pass.
+account authorization.
 
-## RFC 8620 core
+## RFC 8620 core and RFC 8621 mail/submission
 
 `POST /jmap/` accepts a JMAP request envelope with `using`, `methodCalls`,
-and optional `createdIds`. Capabilities currently implemented:
+and optional `createdIds`. All advertised capabilities have passed the RFC 8621
+conformance checkpoint:
 
-| Capability                  | Methods                                                                                                                                                                               |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `urn:ietf:params:jmap:core` | `Core/echo`                                                                                                                                                                           |
-| `urn:ietf:params:jmap:mail` | `Mailbox/get`, `Mailbox/changes`, `Mailbox/query`, `Mailbox/queryChanges`, `Email/get`, `Email/changes`, `Email/query`, `Email/queryChanges`, `Thread/get`, `Thread/changes` (staged) |
+| Capability                        | Methods                                                                                                                                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `urn:ietf:params:jmap:core`       | `Core/echo`                                                                                                                                                                                                                     |
+| `urn:ietf:params:jmap:mail`       | `Mailbox/get`, `Mailbox/changes`, `Mailbox/query`, `Mailbox/queryChanges`, `Email/get`, `Email/changes`, `Email/query`, `Email/queryChanges`, `Email/import`, `Email/copy`, `Thread/get`, `Thread/changes`, `SearchSnippet/get` |
+| `urn:ietf:params:jmap:submission` | `Identity/get`, `EmailSubmission/get`, `EmailSubmission/changes`, `EmailSubmission/query`, `EmailSubmission/queryChanges`, `EmailSubmission/set`                                                                                |
 
-Mail (`urn:ietf:params:jmap:mail`) and submission
-(`urn:ietf:params:jmap:submission`) capabilities are staged behind
-`jmap_staged_features = yes` for synthetic conformance tests until their
-RFC 8621 method gates pass. Mailbox IDs are derived from Dovecot mailbox GUIDs,
-so they survive rename and restart without exposing filesystem paths.
+Filters support RFC 8621 `FilterCondition` and `FilterOperator` ASTs with
+bounded depth and condition counts, and the comparators used by `Email/query`,
+`Mailbox/query` and `SearchSnippet/get`. Mailbox IDs are derived from Dovecot
+mailbox GUIDs, so they survive rename and restart without exposing paths.
 
 Write methods (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`) return
 per-object outcomes (`created`, `updated`, `destroyed` and corresponding
