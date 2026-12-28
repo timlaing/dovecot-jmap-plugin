@@ -1,0 +1,57 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2026 Tim Laing
+ */
+
+#ifndef JMAP_SETTINGS_H
+#define JMAP_SETTINGS_H
+
+#include <config.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#include "settings-parser.h"
+
+#define JMAP_DEFAULT_URL_PREFIX "/jmap/"
+#define JMAP_DEFAULT_MAX_REQUEST_SIZE ((uoff_t)10485760)
+#define JMAP_DEFAULT_MAX_CALLS_PER_REQUEST 64U
+#define JMAP_DEFAULT_MAX_CONCURRENT_REQUESTS 16U
+#define JMAP_DEFAULT_LISTEN "127.0.0.1"
+#define JMAP_DEFAULT_PORT 8080U
+#define JMAP_DEFAULT_IO_TIMEOUT_MSECS 30000U
+
+#define JMAP_MIN_MAX_REQUEST_SIZE ((uoff_t)1024)
+#define JMAP_MAX_MAX_REQUEST_SIZE ((uoff_t)104857600)
+#define JMAP_MIN_MAX_CALLS_PER_REQUEST 1U
+#define JMAP_MAX_MAX_CALLS_PER_REQUEST 1024U
+#define JMAP_MIN_MAX_CONCURRENT_REQUESTS 1U
+#define JMAP_MAX_MAX_CONCURRENT_REQUESTS 256U
+#define JMAP_MIN_IO_TIMEOUT_MSECS 1000U
+#define JMAP_MAX_IO_TIMEOUT_MSECS 300000U
+
+struct jmap_settings {
+	/* Dovecot's settings_get() writes the allocating pool at pool_offset1. */
+	pool_t pool;
+	bool jmap_enabled;
+	const char *jmap_url_prefix;
+	uoff_t jmap_max_request_size;
+	unsigned int jmap_max_calls_per_request;
+	unsigned int jmap_max_concurrent_requests;
+	const char *jmap_auth_socket;
+	const char *jmap_listen;
+	in_port_t jmap_port;
+	const char *jmap_submission_sink;
+	unsigned int jmap_io_timeout_msecs;
+	bool jmap_audit_log;
+};
+
+extern const struct setting_parser_info jmap_setting_parser_info;
+extern const struct setting_parser_info *jmap_settings_set_infos[];
+extern const char *jmap_settings_version;
+
+bool jmap_settings_check(void *set, pool_t pool, const char **error_r);
+
+#endif

@@ -1,0 +1,122 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2026 Tim Laing
+ */
+
+#include "lib.h"
+#include "jmap-settings.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int check_config(const char *key, const char *value,
+			struct jmap_settings **set_r, const char **error_r)
+{
+	pool_t pool = pool_alloconly_create("jmap settings test", 4096);
+	struct setting_parser_context *ctx;
+	int ret;
+
+	ctx = settings_parser_init(pool, &jmap_setting_parser_info, 0);
+	ret = settings_parse_keyvalue(ctx, key, value);
+	if (ret == 0) {
+		*error_r = "unknown setting";
+	} else if (ret > 0) {
+		if (!settings_parser_check(ctx, pool, NULL, error_r))
+			ret = -1;
+		else {
+			*set_r = settings_parser_get_set(ctx);
+			return 1;
+		}
+	} else {
+		*error_r = settings_parser_get_error(ctx);
+	}
+	settings_parser_unref(&ctx);
+	pool_unref(&pool);
+	return ret;
+}
+
+static int test_defaults(void)
+{
+	pool_t pool = pool_alloconly_create("jmap settings defaults", 4096);
+	struct setting_parser_context *ctx;
+	const struct jmap_settings *s;
+	const char *error = NULL;
+
+	ctx = settings_parser_init(pool, &jmap_setting_parser_info, 0);
+	if (!settings_parser_check(ctx, pool, NULL, &error)) {
+		fprintf(stderr, "defaults rejected: %s\n", error);
+		return 1;
+	}
+	s = settings_parser_get_set(ctx);
+	if (s->jmap_enabled || strcmp(s->jmap_url_prefix, "/jmap/") != 0 ||
+	    s->jmap_max_request_size != 10485760 ||
+	    s->jmap_max_calls_per_request != 64 ||
+	    s->jmap_max_concurrent_requests != 16 ||
+	    strcmp(s->jmap_listen, "127.0.0.1") != 0 ||
+	    s->jmap_port != 8080 || !s->jmap_audit_log) {
+		fprintf(stderr, "unexpected default settings\n");
+		return 1;
+	}
+	settings_parser_unref(&ctx);
+	pool_unref(&pool);
+	return 0;
+}
+
+int main(void)
+{
+	static const struct {
+		const char *key;
+		const char *value;
+		bool valid;
+	} cases[] = {
+		{ "jmap_enabled", "yes", TRUE },
+		{ "jmap_enabled", "no", TRUE },
+		{ "jmap_url_prefix", "/jmap/v1/", TRUE },
+		{ "jmap_url_prefix", "jmap/", FALSE },
+		{ "jmap_url_prefix", "/jmap/../", FALSE },
+		{ "jmap_url_prefix", "/jmap", FALSE },
+		{ "jmap_max_request_size", "1024", TRUE },
+		{ "jmap_max_request_size", "104857600", TRUE },
+		{ "jmap_max_request_size", "1023", FALSE },
+		{ "jmap_max_request_size", "104857601", FALSE },
+		{ "jmap_max_calls_per_request", "1", TRUE },
+		{ "jmap_max_calls_per_request", "1024", TRUE },
+		{ "jmap_max_calls_per_request", "0", FALSE },
+		{ "jmap_max_calls_per_request", "1025", FALSE },
+		{ "jmap_max_concurrent_requests", "1", TRUE },
+		{ "jmap_max_concurrent_requests", "256", TRUE },
+		{ "jmap_max_concurrent_requests", "0", FALSE },
+		{ "jmap_max_concurrent_requests", "257", FALSE },
+		{ "jmap_io_timeout_msecs", "30000", TRUE },
+		{ "jmap_io_timeout_msecs", "999", FALSE },
+		{ "jmap_listen", "127.0.0.1", TRUE },
+		{ "jmap_listen", "", FALSE },
+		{ "jmap_port", "0", FALSE },
+		{ "jmap_auth_socket", "/run/dovecot/auth-client", TRUE },
+		{ "unknown_setting", "yes", FALSE },
+	};
+	const char *error;
+	struct jmap_settings *set;
+	unsigned int i;
+
+	if (test_defaults() != 0)
+		return 1;
+
+	for (i = 0; i < N_ELEMENTS(cases); i++) {
+		int ret = check_config(cases[i].key, cases[i].value,
+				       &set, &error);
+		if ((ret == 1) != cases[i].valid) {
+			fprintf(stderr,
+				"case %u (%s=%s) expected %s, got %s: %s\n",
+				i, cases[i].key, cases[i].value,
+				cases[i].valid ? "valid" : "invalid",
+				ret == 1 ? "valid" : "invalid",
+				error == NULL ? "" : error);
+			return 1;
+		}
+	}
+	printf("settings defaults and bounds OK (%u cases)\n",
+	       (unsigned int)N_ELEMENTS(cases) + 1);
+	return 0;
+}
