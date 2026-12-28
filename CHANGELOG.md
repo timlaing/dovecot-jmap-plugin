@@ -19,6 +19,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 - RFC 8621 Mailbox model over Dovecot storage with stable GUID-derived IDs,
   special-use roles, counts and `Mailbox/get` (staged behind
   `jmap_staged_features`).
+- RFC 8621 Email model, bounded MIME/header serialization, `Email/get`, and
+  account-scoped Core upload/download endpoints with expiring blob storage.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.
