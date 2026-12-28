@@ -28,6 +28,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   a container-only mock SMTP sink for synthetic tests (relay disabled by default).
 - RFC 8621 FilterCondition/FilterOperator AST evaluation, comparators,
   `SearchSnippet/get`, and capability advertisement after the conformance gate.
+- Hardened HTTP deadlines, per-account concurrency caps, structured audit logs,
+  loopback/plain-auth enforcement and GCC static analysis in CI.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.

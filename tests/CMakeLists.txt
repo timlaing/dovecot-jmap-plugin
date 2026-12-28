@@ -47,3 +47,7 @@ add_test(NAME state-and-changes COMMAND test_state)
 add_executable(test_filter test_filter.c)
 target_link_libraries(test_filter PRIVATE jmap-core "${LIBDOVECOT_STORAGE}" "${LIBDOVECOT}")
 add_test(NAME filter-ast COMMAND test_filter)
+
+add_executable(test_abuse test_abuse.c)
+target_link_libraries(test_abuse PRIVATE jmap-core "${LIBDOVECOT_STORAGE}" "${LIBDOVECOT}")
+add_test(NAME abuse-input-corpus COMMAND test_abuse)
