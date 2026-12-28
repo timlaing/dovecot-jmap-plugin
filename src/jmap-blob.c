@@ -157,7 +157,7 @@ static char *jmap_read_bounded_file(const char *path, size_t max_size,
 	return buf;
 }
 
-static int jmap_blob_read_message(struct mail_user *user, const char *blob_id,
+int jmap_blob_read_message(struct mail_user *user, const char *blob_id,
 				  const char **data_r, size_t *size_r)
 {
 	ARRAY_TYPE(jmap_mailbox_record) mailboxes;
@@ -252,6 +252,43 @@ char *jmap_blob_read_upload(const char *state_dir, const char *account_id,
 			binary_to_hex(digest, 8), "/", blob_id, NULL);
 	}
 	return jmap_read_bounded_file(file, 10485760, size_r);
+}
+
+int jmap_blob_read_email(struct mail_user *user, const char *vname,
+			 uint32_t uid, const char **data_r, size_t *size_r)
+{
+	struct mailbox *box = mailbox_alloc_for_user(user, vname, 0);
+	struct mailbox_transaction_context *t;
+	struct mail *mail;
+	struct istream *input;
+	struct message_size hdr_size;
+	const unsigned char *buf;
+	size_t size = 0;
+	int ret = -1;
+
+	*data_r = NULL;
+	*size_r = 0;
+	if (mailbox_open(box) < 0) {
+		mailbox_free(&box);
+		return -1;
+	}
+	t = mailbox_transaction_begin(box, 0, __func__);
+	mail = mail_alloc(t, 0, NULL);
+	if (mail_set_uid(mail, uid) &&
+	    mail_get_stream(mail, &hdr_size, NULL, &input) == 0) {
+		(void)i_stream_read(input);
+		buf = i_stream_get_data(input, &size);
+		if (size > 1048576)
+			size = 1048576;
+		*data_r = p_strndup(pool_datastack_create(),
+			buf == NULL ? "" : (const char *)buf, size);
+		*size_r = size;
+		ret = 0;
+	}
+	mail_free(&mail);
+	(void)mailbox_transaction_commit(&t);
+	mailbox_free(&box);
+	return ret;
 }
 
 void jmap_download_handle(struct jmap_request_context *ctx,

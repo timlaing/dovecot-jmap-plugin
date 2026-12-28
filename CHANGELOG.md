@@ -25,6 +25,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   `queryChanges`) with account-scoped state tokens and a bounded change journal.
 - Write methods (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`) with
   per-object outcomes, `ifInState` checks and request-scoped `createdIds`.
+- Identity and EmailSubmission methods with authorized envelope validation and
+  a container-only mock SMTP sink for synthetic tests (relay disabled by default).
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.

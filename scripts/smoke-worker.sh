@@ -9,10 +9,15 @@ cd "$(dirname "$0")/.."
 
 TMPDIR="$(mktemp -d /tmp/jmap-worker-smoke.XXXXXX)"
 WORKER=""
+SINK=""
 DOVECOT_STARTED=0
 trap cleanup EXIT
 
 cleanup() {
+  if [[ -n "$SINK" ]]; then
+    kill "$SINK" 2>/dev/null || true
+    wait "$SINK" 2>/dev/null || true
+  fi
   if [[ -n "$WORKER" ]]; then
     kill -TERM "$WORKER" 2>/dev/null || true
     if ! wait "$WORKER" 2>/dev/null; then
@@ -70,8 +75,15 @@ EOF
 sed -i "s|TMP_MAIL|$TMPDIR/mail|g" "$TMPDIR/userdb"
 
 STAGED_FEATURES=no
+SUBMISSION_SINK=""
 if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
   STAGED_FEATURES=yes
+fi
+if [[ "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
+  STAGED_FEATURES=yes
+  SUBMISSION_SINK="127.0.0.1:2525"
+  build/smtp-sink 2525 "$TMPDIR/captured.eml" > "$TMPDIR/sink.log" 2>&1 &
+  SINK=$!
 fi
 cat > "$TMPDIR/dovecot.conf" <<EOF
 dovecot_config_version = 2.4.0
@@ -110,6 +122,7 @@ namespace inbox {
 !include /etc/dovecot/conf.d/95-jmap.conf
 jmap_enabled = yes
 jmap_staged_features = $STAGED_FEATURES
+jmap_submission_sink = $SUBMISSION_SINK
 jmap_max_request_size = 4096
 jmap_auth_socket = $TMPDIR/run/auth-client
 jmap_listen = 127.0.0.1
@@ -212,7 +225,8 @@ if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
       "${JMAP_MAIL_CHECKS:-0}" == "1" || \
       "${JMAP_BLOB_CHECKS:-0}" == "1" || \
       "${JMAP_READ_CHECKS:-0}" == "1" || \
-      "${JMAP_WRITE_CHECKS:-0}" == "1" ]]; then
+      "${JMAP_WRITE_CHECKS:-0}" == "1" || \
+      "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
   post_check() {
     local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
     local actual
@@ -228,6 +242,7 @@ if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
         "$expected" "$expect_text" "$actual" >&2
       cat "$TMPDIR/response" >&2
       cat "$TMPDIR/worker.log" >&2
+      cat "$TMPDIR/sink.log" >&2 || true
       exit 1
     fi
   }
@@ -379,10 +394,35 @@ if [[ "${JMAP_WRITE_CHECKS:-0}" == "1" ]]; then
     'authorizationFail'
 fi
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s%s%s\n' \
+if [[ "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
+  local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:submission"]'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Identity/get\",{},\"c1\"]]}" \
+    '"id":"id_'
+  identity_id="$(sed -n 's/.*"id":"\(id_[a-f0-9]*\)".*/\1/p' "$TMPDIR/response")"
+  [[ -n "$identity_id" ]]
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/get\",{},\"c1\"]]}" \
+    '"id":"em_'
+  email_id="$(sed -n 's/.*"id":"\(em_[a-f0-9]*\)".*/\1/p' "$TMPDIR/response")"
+  [[ -n "$email_id" ]]
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/set\",{\"create\":{\"s1\":{\"emailId\":\"$email_id\",\"identityId\":\"$identity_id\",\"envelope\":{\"mailFrom\":\"alice@example.invalid\",\"rcptTo\":[\"bob@example.invalid\"]}}}},\"c1\"]]}" \
+    '"createdIds":{"s1":"sub_'
+  grep -qF 'Subject: Synthetic fixture message' "$TMPDIR/captured.eml"
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/get\",{},\"c1\"],[\"EmailSubmission/query\",{},\"c2\"]]}" \
+    '"status":"submitted"'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/set\",{\"create\":{\"s2\":{\"emailId\":\"$email_id\",\"identityId\":\"$identity_id\",\"envelope\":{\"mailFrom\":\"alice@example.invalid\",\"rcptTo\":[\"reject@example.invalid\"]}}}},\"c1\"]]}" \
+    'Submission rejected by sink'
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s%s%s%s\n' \
   "${JMAP_CORE_CHECKS:+ /core-engine}" \
   "${JMAP_SESSION_CHECKS:+ /session}" \
   "${JMAP_MAIL_CHECKS:+ /mailbox-model}" \
   "${JMAP_BLOB_CHECKS:+ /email-blob}" \
   "${JMAP_READ_CHECKS:+ /read-methods}" \
-  "${JMAP_WRITE_CHECKS:+ /write-methods}"
+  "${JMAP_WRITE_CHECKS:+ /write-methods}" \
+  "${JMAP_SUBMISSION_CHECKS:+ /submission}"

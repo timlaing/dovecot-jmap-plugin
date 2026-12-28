@@ -138,3 +138,19 @@ void jmap_method_error_response(struct json_tree_node *method_responses,
 					    jmap_error_status(kind));
 	(void)json_tree_node_add_string(resp, NULL, call_id);
 }
+
+void jmap_add_object_error(struct json_tree_node *container, const char *key,
+			   enum jmap_error_kind kind, const char *detail)
+{
+	struct json_tree_node *err = json_tree_node_add_object(container, key);
+	string_t *urn = t_str_new(128);
+
+	str_append(urn, "urn:ietf:params:jmap:error:");
+	str_append(urn, jmap_error_type(kind));
+	(void)json_tree_node_add_string(err, "type", str_c(urn));
+	(void)json_tree_node_add_string(err, "title", jmap_error_title(kind));
+	(void)json_tree_node_add_string(err, "detail",
+					detail == NULL ? "" : detail);
+	(void)json_tree_node_add_number_int(err, "status",
+					    jmap_error_status(kind));
+}

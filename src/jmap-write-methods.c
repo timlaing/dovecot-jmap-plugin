@@ -37,22 +37,6 @@ static bool jmap_header_safe(const char *str)
 	return str == NULL || strpbrk(str, "\r\n") == NULL;
 }
 
-static void jmap_add_object_error(struct json_tree_node *container,
-				  const char *key, enum jmap_error_kind kind,
-				  const char *detail)
-{
-	struct json_tree_node *err = json_tree_node_add_object(container, key);
-	string_t *urn = t_str_new(128);
-
-	str_append(urn, "urn:ietf:params:jmap:error:");
-	str_append(urn, jmap_error_type(kind));
-	(void)json_tree_node_add_string(err, "type", str_c(urn));
-	(void)json_tree_node_add_string(err, "title", jmap_error_title(kind));
-	(void)json_tree_node_add_string(err, "detail", detail);
-	(void)json_tree_node_add_number_int(err, "status",
-					    jmap_error_status(kind));
-}
-
 static bool jmap_find_mailbox_vname(struct mail_user *user, pool_t pool,
 				    const char *id, const char **vname_r,
 				    const char **error_r)
@@ -377,7 +361,7 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 	(void)json_tree_node_add_string(resp, NULL, call_id);
 }
 
-static bool jmap_find_email(struct mail_user *user, pool_t pool,
+bool jmap_find_email(struct mail_user *user, pool_t pool,
 			    const char *email_id, const char **vname_r,
 			    uint32_t *uid_r)
 {
@@ -433,7 +417,7 @@ static bool jmap_find_email(struct mail_user *user, pool_t pool,
 	return FALSE;
 }
 
-static int jmap_apply_email_flags(struct mail_user *user, pool_t pool ATTR_UNUSED,
+int jmap_apply_email_flags(struct mail_user *user, pool_t pool ATTR_UNUSED,
 				  const char *vname, uint32_t uid,
 				  const char *const *keywords)
 {
@@ -465,7 +449,7 @@ static int jmap_apply_email_flags(struct mail_user *user, pool_t pool ATTR_UNUSE
 	return ret;
 }
 
-static int jmap_expunge_email(struct mail_user *user,
+int jmap_expunge_email(struct mail_user *user,
 			      const char *vname, uint32_t uid)
 {
 	struct mailbox *box = mailbox_alloc_for_user(user, vname, 0);

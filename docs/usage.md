@@ -47,6 +47,14 @@ per-object outcomes (`created`, `updated`, `destroyed` and corresponding
 `not*` maps), honor `ifInState` against storage-derived state, and return
 request-scoped `createdIds` per RFC 8620. Cross-account copies fail closed.
 
+Submission methods (`Identity/get`, `EmailSubmission/get`,
+`EmailSubmission/changes`, `EmailSubmission/query`,
+`EmailSubmission/queryChanges`, `EmailSubmission/set`) validate the authorized
+sender identity and envelope separately from message headers. Relay is disabled
+unless `jmap_submission_sink` points to a trusted SMTP service; in synthetic
+tests it points to the container-only mock sink (`tests/fixtures/smtp-sink.c`)
+that captures messages locally and never relays mail.
+
 Errors are reported as RFC 7807/8620 problem details (`type`, `title`,
 `detail`, `status`) for HTTP-level failures and as `["error", {...}, callId]`
 for per-method failures, preserving request order. Result references
