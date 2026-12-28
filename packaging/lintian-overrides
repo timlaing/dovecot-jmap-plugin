@@ -1,0 +1,3 @@
+# The worker links against Dovecot's private libraries in /usr/lib/dovecot,
+# matching upstream dovecot-core binaries (e.g. /usr/bin/doveadm).
+dovecot-jmap-plugin: custom-library-search-path RUNPATH /usr/lib/dovecot [usr/lib/dovecot/dovecot-jmap-http]

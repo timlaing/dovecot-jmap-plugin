@@ -46,12 +46,15 @@ jobs:
           dpkg-deb --contents dist/*.deb > package-contents.txt
           grep -q 'usr/lib/dovecot/modules/lib25_jmap_plugin.so' package-contents.txt
           grep -q 'usr/lib/dovecot/modules/settings/lib25_jmap_settings.so' package-contents.txt
+          grep -q 'usr/lib/dovecot/dovecot-jmap-http' package-contents.txt
           grep -q 'etc/dovecot/conf.d/95-jmap.conf' package-contents.txt
       - name: Install and validate settings with doveconf
         run: |
           set -euo pipefail
           dpkg --install dist/*.deb
           scripts/check-doveconf.sh
+      - name: Synthetic HTTP auth smoke test
+        run: scripts/smoke-worker.sh
 
   unit-tests:
     name: unit-tests (dovecot-2.4)
