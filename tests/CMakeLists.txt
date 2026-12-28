@@ -23,3 +23,7 @@ add_test(NAME http-parsing-and-problems COMMAND test_http)
 add_executable(test_auth test_auth.c)
 target_link_libraries(test_auth PRIVATE jmap-core "${LIBDOVECOT}")
 add_test(NAME auth-decoding-and-identity COMMAND test_auth)
+
+add_executable(test_core_engine test_core_engine.c)
+target_link_libraries(test_core_engine PRIVATE jmap-core "${LIBDOVECOT}")
+add_test(NAME rfc8620-core-engine COMMAND test_core_engine)

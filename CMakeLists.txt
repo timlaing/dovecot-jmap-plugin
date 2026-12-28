@@ -52,6 +52,9 @@ set_target_properties(${JMAP_SETTINGS_MODULE} PROPERTIES
 add_library(jmap-core STATIC
     src/jmap-http.c
     src/jmap-auth.c
+    src/jmap-json.c
+    src/jmap-errors.c
+    src/jmap-request.c
     src/jmap-dispatch.c)
 target_include_directories(jmap-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(jmap-core PUBLIC jmap-settings-lib "${LIBDOVECOT}")

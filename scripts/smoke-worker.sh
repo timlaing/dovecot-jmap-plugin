@@ -131,12 +131,16 @@ check_status() {
   fi
 }
 
+GET_EXPECT=501
+if [[ "${JMAP_CORE_CHECKS:-0}" == "1" ]]; then
+  GET_EXPECT=400
+fi
 check_status 401 "" "" http://127.0.0.1:18080/jmap/
 check_status 401 alice wrong http://127.0.0.1:18080/jmap/
-check_status 501 alice alice-pass http://127.0.0.1:18080/jmap/
-check_status 501 bob bob-pass http://127.0.0.1:18080/jmap/
+check_status "$GET_EXPECT" alice alice-pass http://127.0.0.1:18080/jmap/
+check_status "$GET_EXPECT" bob bob-pass http://127.0.0.1:18080/jmap/
 # Two different accounts sharing the same service UID (alice and carl).
-check_status 501 carl carl-pass http://127.0.0.1:18080/jmap/
+check_status "$GET_EXPECT" carl carl-pass http://127.0.0.1:18080/jmap/
 # Identity cannot be spoofed by request headers.
 check_status 401 alice wrong -H 'X-JMAP-User: alice' \
   http://127.0.0.1:18080/jmap/
@@ -163,4 +167,32 @@ check_status 503 alice alice-pass http://127.0.0.1:18081/jmap/
 kill "$DISABLED_WORKER" 2>/dev/null || true
 wait "$DISABLED_WORKER" 2>/dev/null || true
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body\n'
+if [[ "${JMAP_CORE_CHECKS:-0}" == "1" ]]; then
+  post_check() {
+    local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
+    local actual
+    printf 'machine 127.0.0.1\n  login %s\n  password %s\n' \
+      "$auth_user" "$auth_pass" > "$TMPDIR/curl-netrc"
+    actual="$(timeout 15 curl --basic --netrc-file "$TMPDIR/curl-netrc" -s \
+      -o "$TMPDIR/response" -w '%{http_code}' \
+      -H 'Content-Type: application/json' --data-binary "$body" \
+      http://127.0.0.1:18080/jmap/ || true)"
+    if [[ "$actual" != "$expected" ]] || \
+       ! grep -qF "$expect_text" "$TMPDIR/response"; then
+      printf 'FAIL POST expected %s and %s, got %s\n' \
+        "$expected" "$expect_text" "$actual" >&2
+      cat "$TMPDIR/response" >&2
+      exit 1
+    fi
+  }
+  post_check 200 alice alice-pass \
+    '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"hello":"world"},"c1"]]}' \
+    '"hello":"world"'
+  post_check 400 alice alice-pass '{bad' 'invalidRequest'
+  post_check 200 alice alice-pass \
+    '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["No/such",{},"c1"]]}' \
+    'unknownMethod'
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s\n' \
+  "${JMAP_CORE_CHECKS:+ /core-engine}"
