@@ -26,6 +26,6 @@ a cycle-free dependency graph.
 | R14 | #15   | 1.0       | R12, R13   | Quality gates and documentation completion        |
 | R15 | #16   | 1.0       | R09-R14    | v1.0 release gate and publication                 |
 
-Issue numbers above are assigned when `scripts/bootstrap-roadmap.sh` runs on a
-clean repository; see the [bootstrap record](development/bootstrap-record.md)
-for the verified mapping.
+Issue numbers above are the verified mapping seeded by
+`scripts/bootstrap-roadmap.sh` and checked by `scripts/check-roadmap.py`; see
+the [bootstrap record](development/bootstrap-record.md) for details.
