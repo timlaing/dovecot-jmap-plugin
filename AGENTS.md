@@ -4,7 +4,9 @@ Read this before working in this repository.
 
 ## Sources of truth
 
-1. [Architecture](docs/development/architecture.md) and
+1. The [Implementation plan](docs/development/implementation-plan.md)
+   (authoritative working copy: `.opencode/plans/dovecot-jmap-plugin-implementation-plan.md`),
+   [Architecture](docs/development/architecture.md) and
    [Roadmap](docs/roadmap.md).
 2. This file, `.github/copilot-instructions.md` and `.coderabbit.yaml` for
    contribution, review and safety rules.

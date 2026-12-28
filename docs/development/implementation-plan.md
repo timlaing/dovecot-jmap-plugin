@@ -1,8 +1,9 @@
 # Implementation plan - dovecot-jmap-plugin
 
 Status: **authoritative implementation plan** (pre-release scaffold).
-The working copy in `.opencode/plans/` records execution decisions and
-corrections to carry into the corresponding roadmap PRs.
+Mirrored at `docs/development/implementation-plan.md` for the published docs;
+Section 11 records execution decisions and corrections to carry into the
+corresponding roadmap PRs.
 Owner: `timlaing`. Repository: `https://github.com/timlaing/dovecot-jmap-plugin`.
 
 ## 1. Purpose and scope
@@ -202,7 +203,7 @@ scripts/check.sh
   - Package contains `lib25_jmap_plugin.so` and `95-jmap.conf`; `lintian`
     reports no errors.
 - **PR/merge**: Direct-main root-commit exception recorded in
-  [bootstrap-record.md](bootstrap-record.md); no normal PR.
+  [bootstrap-record.md](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/docs/development/bootstrap-record.md); no normal PR.
 
 ### R01 - Dovecot 2.4 settings framework
 
@@ -532,7 +533,7 @@ scripts/check.sh
      release notes and quality gate.
   4. Obtain explicit owner authorization, then publish the draft and mark
      latest; update `docs/roadmap.md` and
-     [bootstrap-record.md](bootstrap-record.md) with the verified evidence.
+     [bootstrap-record.md](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/docs/development/bootstrap-record.md) with the verified evidence.
 - **Acceptance criteria**:
   - Roadmap check script passes; all required checks green on the release
     commit; independent review evidence recorded.
@@ -563,7 +564,7 @@ The script creates:
 `scripts/check-roadmap.py` verifies exactly one open/closed issue per ID, the
 `roadmap` label, the expected milestone, and a cycle-free dependency graph.
 The verified issue map is recorded in
-[bootstrap-record.md](bootstrap-record.md).
+[bootstrap-record.md](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/docs/development/bootstrap-record.md).
 
 ### 7.2 Per-item PR lifecycle
 
