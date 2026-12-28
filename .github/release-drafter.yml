@@ -1,37 +1,37 @@
 name-template: "dovecot-jmap-plugin $RESOLVED_VERSION"
 tag-template: "$RESOLVED_VERSION"
-version-resolver:
-  major:
-    labels:
-      - "breaking"
-  minor:
-    labels:
-      - "feature"
-  patch:
-    labels:
-      - "fix"
-  default: patch
-# Releases use CalVer YYYY.MM.N. Release Drafter's version resolver is a
-# placeholder until the CalVer numbering is wired into the release workflow.
+# Release Drafter v8 category schema. Releases use CalVer YYYY.MM.N;
+# semver-increment is a placeholder until R13 wires CalVer into release.yml.
 categories:
   - title: "Breaking changes"
-    labels:
-      - "breaking"
+    semver-increment: major
+    when:
+      labels:
+        - "breaking"
   - title: "Features"
-    labels:
-      - "feature"
+    semver-increment: minor
+    when:
+      labels:
+        - "feature"
   - title: "Fixes"
-    labels:
-      - "fix"
+    semver-increment: patch
+    when:
+      labels:
+        - "fix"
   - title: "Internal"
-    labels:
-      - "internal"
+    when:
+      labels:
+        - "internal"
   - title: "Dependencies"
-    labels:
-      - "dependencies"
-exclude-labels:
-  - "skip-changelog"
-change-template: "- $TITLE (#$NUMBER) @$AUTHOR"
+    when:
+      labels:
+        - "dependencies"
+  - type: "pre-exclude"
+    when:
+      label: "skip-changelog"
+  - type: "version-resolver"
+    semver-increment: patch
+change-template: "- $CHANGE_TITLE $CHANGE_REFERENCE $CHANGE_AUTHORS"
 template: |
   ## Changes
 
