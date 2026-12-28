@@ -15,14 +15,17 @@ ensure_label() {
   fi
 }
 
+declare -A MILESTONE_NUMBERS
 ensure_milestone() {
-  local title="$1" description="$2"
-  if [[ -z "$(gh api "repos/$repo/milestones?state=all&per_page=100" \
-       --jq ".[] | select(.title == \"$title\") | .number")" ]]; then
-    gh api -X POST "repos/$repo/milestones" \
-      -f title="$title" -f description="$description" >/dev/null
-    printf 'created milestone: %s\n' "$title"
+  local title="$1" description="$2" number
+  number="$(gh api "repos/$repo/milestones?state=all&per_page=100" \
+    --jq ".[] | select(.title == \"$title\") | .number")"
+  if [[ -z "$number" ]]; then
+    number="$(gh api -X POST "repos/$repo/milestones" \
+      -f title="$title" -f description="$description" --jq .number)"
+    printf 'created milestone: %s (#%s)\n' "$title" "$number"
   fi
+  MILESTONE_NUMBERS["$title"]="$number"
 }
 
 ensure_label roadmap        "0E8A16" "Implementation roadmap item (R00-R15)"
@@ -97,7 +100,7 @@ for row in "${ISSUES[@]}"; do
   created="$(gh api -X POST "repos/$repo/issues" \
     -f title="$full_title" \
     -f body="$body" \
-    -f milestone="$milestone" \
+    -F milestone="${MILESTONE_NUMBERS[$milestone]}" \
     -f "labels[]=roadmap" \
     -f "labels[]=$release_label" \
     --jq '.number')"

@@ -7,15 +7,15 @@ Verification record for [R00 - Bootstrap repository scaffold and settings](https
 | Repository           | <https://github.com/timlaing/dovecot-jmap-plugin> (public) |
 | Owner                | `timlaing`                                                 |
 | Git author           | Tim Laing `<11019084+timlaing@users.noreply.github.com>`   |
-| Scaffold root commit | direct-main exception, recorded on R00                     |
+| Scaffold root commit | `50b73c6` (direct-main exception, recorded on R00)         |
 | Default branch       | `main`                                                     |
 
 ## Issue map
 
-`scripts/bootstrap-roadmap.sh` seeds `R00`-`R15` idempotently across milestones
-`0.1`, `0.2`, `0.3` and `1.0`. `scripts/check-roadmap.py` verifies one issue per
-ID, the `roadmap` label, the milestone and a cycle-free dependency graph. The
-seeded map is:
+`scripts/bootstrap-roadmap.sh` seeded `R00`-`R15` idempotently across milestones
+`0.1`, `0.2`, `0.3` and `1.0`. `scripts/check-roadmap.py` verified one issue per
+ID, the `roadmap` label, the milestone and a cycle-free dependency graph
+(`roadmap OK`). `R00` (#1) is closed as completed by `50b73c6`.
 
 | ID  | Issue                                                            | Milestone | Depends on |
 | --- | ---------------------------------------------------------------- | --------- | ---------- |
@@ -36,22 +36,25 @@ seeded map is:
 | R14 | [#15](https://github.com/timlaing/dovecot-jmap-plugin/issues/15) | 1.0       | R12, R13   |
 | R15 | [#16](https://github.com/timlaing/dovecot-jmap-plugin/issues/16) | 1.0       | R09-R14    |
 
-## Repository settings
+## Repository settings verified
 
-| Setting                              | State                                                                                                                               |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Visibility / default branch          | Public / `main`                                                                                                                     |
-| Issues / Projects / Wiki             | Enabled / Enabled / Disabled                                                                                                        |
-| Merge methods                        | Squash only; auto-merge enabled; merged branches deleted automatically                                                              |
-| Topics                               | dovecot, dovecot-plugin, jmap, email, imap, c, self-hosted                                                                          |
-| Secret scanning + push protection    | Enabled                                                                                                                             |
-| Dependabot alerts + security updates | Enabled                                                                                                                             |
-| Private vulnerability reporting      | Enabled                                                                                                                             |
-| Actions workflow permissions         | Default read-only; Actions cannot create/approve PRs                                                                                |
-| Ruleset `main protection`            | Active: PR required, `CI / gate` required, strict up-to-date, review-thread resolution, no force push, no deletion, 0 bypass actors |
+| Setting                                   | State                                                                                                                               |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Visibility / default branch               | Public / `main`                                                                                                                     |
+| Issues / Projects / Wiki                  | Enabled / Enabled / Disabled                                                                                                        |
+| Merge methods                             | Squash only; auto-merge enabled; merged branches deleted automatically                                                              |
+| Topics                                    | `c`, `dovecot`, `dovecot-plugin`, `email`, `imap`, `jmap`, `self-hosted`                                                            |
+| Secret scanning + push protection         | Enabled                                                                                                                             |
+| Dependabot alerts + security updates      | Enabled                                                                                                                             |
+| Private vulnerability reporting           | Enabled                                                                                                                             |
+| Actions workflow permissions              | Default read-only; Actions cannot create/approve PRs                                                                                |
+| Ruleset `main protection` (id `30724558`) | Active: PR required, `CI / gate` required, strict up-to-date, review-thread resolution, no force push, no deletion, 0 bypass actors |
 
-## CI and checks
+## CI and checks verified
 
+- First green CI run on `main`: [52350537912](https://github.com/timlaing/dovecot-jmap-plugin/actions/runs/52350537912) - `CI / gate`, build, unit-tests and config-checks success.
+- Docs: [52351071484](https://github.com/timlaing/dovecot-jmap-plugin/actions/runs/52351071484) - success; GitHub Pages `status: built` at <https://timlaing.github.io/dovecot-jmap-plugin/>.
+- Security (gitleaks): success; Scorecard: success; Release Drafter: success (draft `0.0.1`).
 - Required status check on `main`: `CI / gate` only.
 - All GitHub Actions references are pinned to full commit SHAs.
 - Docker verification (Ubuntu 26.04 / Dovecot 2.4.2): CMake Debug build,
@@ -61,12 +64,14 @@ seeded map is:
 
 - `shellcheck scripts/*.sh`, `actionlint`, `yamllint .`,
   `markdownlint-cli2`, `uv run --locked --no-build mkdocs build --strict`: pass.
-- `.opencode/` copied and adapted from `~/Repos/pyicloud`, secrets stripped,
-  kept local and gitignored.
+- `.opencode/` copied and adapted from `~/Repos/pyicloud`, all embedded secrets
+  stripped, kept local and gitignored. Authoritative plan tracked at
+  `docs/development/implementation-plan.md` with local working copy in
+  `.opencode/plans/dovecot-jmap-plugin-implementation-plan.md`.
 
 ## Not configured yet
 
-Codecov, SonarQube Cloud, Scorecard, Release Drafter, dependency review and
-CodeRabbit/Copilot reviews are skeletons or unconfigured until owner
+Codecov, SonarQube Cloud, CodeRabbit/Copilot reviews and optional
+path-based labelling remain skeletons or unconfigured until owner
 authorization (R14). No check above is marked working before it passes on
 GitHub.
