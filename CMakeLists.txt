@@ -10,19 +10,31 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 option(JMAP_WERROR "Treat compiler warnings as errors" ON)
 
 find_path(DOVECOT_INCLUDE_DIR NAMES lib.h PATH_SUFFIXES dovecot REQUIRED)
+# Dovecot's public headers require its generated config.h to be included first.
+add_compile_definitions(HAVE_CONFIG_H)
+include_directories("${DOVECOT_INCLUDE_DIR}")
 find_library(LIBDOVECOT NAMES dovecot PATH_SUFFIXES dovecot REQUIRED)
 if (NOT EXISTS "${DOVECOT_INCLUDE_DIR}/config.h")
     message(FATAL_ERROR "Dovecot config.h was not found in ${DOVECOT_INCLUDE_DIR}")
 endif ()
 
-# Dovecot 2.4 loads modules named lib25_<plugin>_plugin.so.
+# Dovecot 2.4 loads modules named lib25_<plugin>_plugin.so and discovers
+# settings modules in /usr/lib/dovecot/modules/settings.
 set(JMAP_MODULE "lib25_jmap_plugin")
+set(JMAP_SETTINGS_MODULE "lib25_jmap_settings")
+
+find_library(LIBDOVECOT_STORAGE NAMES dovecot-storage PATH_SUFFIXES dovecot REQUIRED)
+
+add_library(jmap-settings-lib STATIC src/jmap-settings.c)
+target_include_directories(jmap-settings-lib PUBLIC
+    "${DOVECOT_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(jmap-settings-lib PUBLIC "${LIBDOVECOT}")
 
 add_library(${JMAP_MODULE} MODULE src/jmap-plugin.c)
 target_include_directories(${JMAP_MODULE} PRIVATE "${DOVECOT_INCLUDE_DIR}")
 target_link_libraries(${JMAP_MODULE} PRIVATE "${LIBDOVECOT}")
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    # Declare the Dovecot runtime dependency even while the scaffold calls no
+    # Declare the Dovecot runtime dependency even while the plugin calls no
     # external Dovecot symbols yet.
     target_link_options(${JMAP_MODULE} PRIVATE -Wl,--no-as-needed)
 endif ()
@@ -30,11 +42,21 @@ set_target_properties(${JMAP_MODULE} PROPERTIES
     PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
+add_library(${JMAP_SETTINGS_MODULE} MODULE src/jmap-settings-plugin.c)
+target_include_directories(${JMAP_SETTINGS_MODULE} PRIVATE "${DOVECOT_INCLUDE_DIR}")
+target_link_libraries(${JMAP_SETTINGS_MODULE} PRIVATE jmap-settings-lib "${LIBDOVECOT}")
+set_target_properties(${JMAP_SETTINGS_MODULE} PROPERTIES
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
 if (JMAP_WERROR AND (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"))
     target_compile_options(${JMAP_MODULE} PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(${JMAP_SETTINGS_MODULE} PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(jmap-settings-lib PRIVATE -Wall -Wextra -Werror)
 endif ()
 
 install(TARGETS ${JMAP_MODULE} DESTINATION /usr/lib/dovecot/modules)
+install(TARGETS ${JMAP_SETTINGS_MODULE} DESTINATION /usr/lib/dovecot/modules/settings)
 install(FILES jmap.conf DESTINATION /etc/dovecot/conf.d RENAME 95-jmap.conf)
 install(FILES LICENSE DESTINATION /usr/share/doc/dovecot-jmap-plugin RENAME copyright)
 

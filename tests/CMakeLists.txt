@@ -5,3 +5,13 @@ if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif ()
 target_link_libraries(test_module_abi PRIVATE "${CMAKE_DL_LIBS}")
 add_test(NAME module-abi COMMAND test_module_abi $<TARGET_FILE:${JMAP_MODULE}>)
+
+add_executable(test_settings test_settings.c)
+target_link_libraries(test_settings PRIVATE jmap-settings-lib "${LIBDOVECOT}")
+add_test(NAME settings-defaults-and-bounds COMMAND test_settings)
+
+add_executable(test_settings_abi test_settings_abi.c)
+target_include_directories(test_settings_abi PRIVATE "${DOVECOT_INCLUDE_DIR}")
+target_link_libraries(test_settings_abi PRIVATE "${CMAKE_DL_LIBS}")
+add_test(NAME settings-module-abi
+    COMMAND test_settings_abi $<TARGET_FILE:${JMAP_SETTINGS_MODULE}>)

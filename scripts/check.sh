@@ -26,6 +26,7 @@ run_check yamllint yamllint .
 run_check markdownlint markdownlint-cli2
 run_check actionlint actionlint
 run_check shellcheck shellcheck scripts/*.sh
+run_check doveconf scripts/check-doveconf.sh
 
 if command -v cmake >/dev/null 2>&1 && \
    [[ -n "$(find /usr/include /opt/homebrew/include -path '*/dovecot/lib.h' -print -quit 2>/dev/null)" ]]; then
