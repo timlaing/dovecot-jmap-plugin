@@ -1,6 +1,8 @@
 # Implementation plan - dovecot-jmap-plugin
 
 Status: **authoritative implementation plan** (pre-release scaffold).
+The working copy in `.opencode/plans/` records execution decisions and
+corrections to carry into the corresponding roadmap PRs.
 Owner: `timlaing`. Repository: `https://github.com/timlaing/dovecot-jmap-plugin`.
 
 ## 1. Purpose and scope
@@ -80,22 +82,21 @@ Every setting is registered through `jmap_settings_set_infos[]` and verified by
 
 ### 3.3 HTTP and protocol surface
 
-- `GET /.well-known/jmap` -> `302`/JSON redirect to session resource.
+- `GET /.well-known/jmap` -> `302` redirect to session resource.
 - `GET /jmap/session` -> RFC 8620 session object (capabilities, accounts,
   primary accounts, API URLs, download/upload URLs, state).
 - `POST /jmap/` -> RFC 8620 request envelope (`using`, `methodCalls`,
   `createdIds`), returns `methodResponses` or problem details.
-- `GET /jmap/download/{accountId}/{blobId}/{name}` -> bounded blob read.
-- `PUT /jmap/upload/{accountId}/{name}` -> bounded attachment upload.
+- `GET /jmap/download/{accountId}/{blobId}/{name}?accept={type}` -> bounded blob read.
+- `POST /jmap/upload/{accountId}/` -> bounded attachment upload.
 
 Capabilities advertised once implemented (each gated by its roadmap ID):
 
-| Capability                                                   | Roadmap  |
-| ------------------------------------------------------------ | -------- |
-| `urn:ietf:params:jmap:core`                                  | R03, R04 |
-| `urn:ietf:params:jmap:mail`                                  | R05-R09  |
-| `urn:ietf:params:jmap:submission`                            | R09      |
-| `urn:ietf:params:jmap:mail:filters` (filter/query operators) | R10      |
+| Capability                        | Roadmap      |
+| --------------------------------- | ------------ |
+| `urn:ietf:params:jmap:core`       | R03, R04     |
+| `urn:ietf:params:jmap:mail`       | R05–R08, R10 |
+| `urn:ietf:params:jmap:submission` | R09          |
 
 ### 3.4 Security model
 
@@ -287,11 +288,11 @@ scripts/check.sh
 - **Objective**: Expose RFC 8620 session resource and capability discovery.
 - **Implementation steps**:
   1. Add `src/jmap-session.c/h` building the session object: capabilities,
-     accounts, primaryAccounts, apiUrl, downloadUrl, uploadUrl, eventSourceUrl
-     (omitted if WebSocket is unsupported), state and username.
+     accounts, primaryAccounts, apiUrl, downloadUrl, uploadUrl, state and
+     username. Include the required `eventSourceUrl` template and handle
+     event streams per RFC 8620 §7.3.
   2. Implement `GET /.well-known/jmap` and `GET /jmap/session`.
-  3. Compute a stable synthetic state string from account/mailbox state via
-     Dovecot storage; never expose internal filesystem paths.
+  3. Compute a stable Session state from the Session resource metadata; never expose internal filesystem paths.
   4. Add CTest cases for session JSON schema, capability gating and disabled
      state.
   5. Document capabilities in `docs/usage.md` and `docs/development/architecture.md`.
@@ -312,7 +313,8 @@ scripts/check.sh
 - **Implementation steps**:
   1. Add `src/jmap-mailbox.c/h` translating `mailbox_list`/`mail_storage`
      entries to JMAP Mailbox fields: `id`, `name`, `parentId`, `role`,
-     `unreadCounts`, `totalCounts`, `isSubscribed`, `sortOrder`, `state`.
+     `unreadEmails`, `totalEmails`, `unreadThreads`, `totalThreads`,
+     `myRights`, `isSubscribed` and `sortOrder`.
   2. Implement stable, non-reversible ID encoding from Dovecot mailbox GUID
      (no raw paths in API responses).
   3. Implement special-use role mapping (`inbox`, `sent`, `drafts`, `trash`,
@@ -322,7 +324,7 @@ scripts/check.sh
 - **Acceptance criteria**:
   - Mailbox IDs are stable across requests and contain no filesystem paths.
   - Counts and state reflect synthetic storage fixtures deterministically.
-  - `urn:ietf:params:jmap:mail` is advertised only after this lands.
+  - `urn:ietf:params:jmap:mail` stays gated until the R10 conformance checkpoint.
 - **Docker verification**: baseline + CTest with synthetic maildir.
 
 ### R06 - Email object model and blob/fetch
@@ -337,7 +339,7 @@ scripts/check.sh
      `bodyStructure`, `bodyValues`, `hasAttachment`.
   2. Enforce header and bodyValue size caps; exclude or sanitize dangerous
      content; never render active HTML.
-  3. Implement bounded `GET /jmap/download/...` and `PUT /jmap/upload/...`
+  3. Implement bounded `GET /jmap/download/...` and `POST /jmap/upload/...`
      using Dovecot storage streams, with authenticated account scoping and
      path-traversal checks.
   4. Add CTest cases for MIME parsing, header folding, size bounds and blob
@@ -371,13 +373,13 @@ scripts/check.sh
 - **Milestone**: `0.2` · **Depends on**: R07 · **Branch**: `roadmap/r08-write-mail-methods`
 - **Issue title**: `R08: Implement Email/set and Mailbox/set write methods`
 - **Objective**: Support creation, update and destruction of mailboxes and
-  emails/drafts atomically per call.
+  emails/drafts with per-object outcomes and consistent state.
 - **Implementation steps**:
   1. Implement `Mailbox/set` (`create`, `update`, `destroy`) mapping to Dovecot
      mailbox create/rename/delete; validate hierarchy and role conflicts.
   2. Implement `Email/set` (`create`, `update`, `destroy`) mapping to
      `mail_storage` copy/flag/append operations; implement `createdIds`
-     references and atomic rollback per call.
+     references and per-object failure recovery.
   3. Enforce authorization on every target mailbox and reject cross-account
      references.
   4. Add CTest cases for atomicity, partial failures, invalid references and
@@ -590,8 +592,8 @@ git switch -c roadmap/rNN-short-name`.
    Copilot optional before v1.0, mandatory from v1.0 (R14). Resolve fixed
    review threads via the GraphQL `resolveReviewThread` API before expecting
    approval; request re-review after each fix push.
-8. **Merge**: squash merge only (auto-merge allowed), then delete the local
-   branch (`git branch -D roadmap/rNN-short-name`) and any temporary worktree.
+8. **Merge**: squash merge only (auto-merge allowed), then verify the merge.
+   Preserve any unmerged local work before removing the branch and worktree.
 9. **Record**: update the issue map in `docs/roadmap.md` if numbering changed,
    update `CHANGELOG.md` for user-facing changes, and update the local plan in
    `.opencode/plans/`.
@@ -614,7 +616,7 @@ All code implementation and testing uses the repository's Docker environment:
 docker compose -f dev/compose.yml run --rm dev bash
 
 # One-shot baseline from host
-docker compose -f dev/compose.yml run --rm dev bash -lc '
+docker compose -f dev/compose.yml run --rm dev bash -euc '
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
   cmake --build build --parallel
   ctest --test-dir build --output-on-failure
@@ -622,7 +624,7 @@ docker compose -f dev/compose.yml run --rm dev bash -lc '
 '
 
 # Package build and lint
-docker compose -f dev/compose.yml run --rm dev bash -lc '
+docker compose -f dev/compose.yml run --rm dev bash -euc '
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DJMAP_VERSION=0.0.0
   cmake --build build --parallel
   cpack --config build/CPackConfig.cmake -G DEB -B dist
@@ -674,3 +676,143 @@ Dovecot server or real mailbox is planned and executed separately by the owner.
   that appears to pass without running.
 - Ask the owner only for decisions that materially change implementation or
   require account permission, secret, or release authorization.
+
+## 11. Implementation checkpoints and acceptance evidence
+
+Use [JMAP Core, RFC 8620](https://www.rfc-editor.org/rfc/rfc8620.html),
+[JMAP Mail, RFC 8621](https://www.rfc-editor.org/rfc/rfc8621.html), and the
+[Dovecot 2.4.2 developer documentation](https://doc.dovecot.org/2.4.2/developers/)
+as the implementation references. Check applicable RFC errata and verify
+Dovecot symbols against the installed headers and linked libraries in R01
+and R02. Record the fixture backend, runtime and header versions, and any
+backend assumptions in the PR. Start storage testing with synthetic Maildir.
+Add other storage backends to the supported matrix only after they pass
+the same behavioral checks.
+
+### 0.1 — Dovecot integration and core protocol
+
+- **R00 / #1** — Reuse the bootstrap record and seeded issue map. Verify each
+  issue by roadmap ID before acting on it. Open a missing issue only after
+  confirming its absence across open and closed issues.
+- **R01 / #2** — Build the real settings module with the packaged headers.
+  Exercise module loading with defaults, invalid values, and an enabled
+  synthetic account. Test propagation into worker configuration. Record the
+  supported headers, exported symbols and settings/module installation paths.
+- **R02 / #3** — Prove passdb credential verification and canonical userdb
+  resolution with real container Dovecot using two synthetic users. Design
+  the connection handler and privilege transition around a dedicated process
+  per authenticated identity or request. The storage process drops
+  supplementary groups and its elevated IDs before opening a mailbox and
+  closes inherited privileged descriptors. Verify Dovecot-supported service
+  startup, worker reaping and bounded IPC before proceeding to R03.
+  Exercise disabled access, auth outage, disconnect cleanup, oversized input
+  and two different accounts, including accounts sharing a service UID.
+- **R03 / #4** — Keep HTTP request failures, JMAP request-level problem
+  documents, per-method errors and per-object errors distinct. Add Core/echo
+  as a dispatch conformance test. Resolve result references in call order by
+  call ID, method name and RFC path. Keep creation IDs request-scoped and
+  return them per RFC 8620. Test the first failing boundary for every limit,
+  invalid references, and a mixed request with successful and failed calls.
+- **R04 / #5** — Build endpoint templates from trusted configuration and
+  keep server-wide capabilities separate from per-account capabilities.
+  Exercise redirect, cache behavior, authentication, template expansion,
+  account authorization and Session state changes in the container.
+  Keep staged feature access in the test harness until the corresponding
+  conformance gate passes, including the Core upload/download requirements
+  implemented in R06 and RFC 8620 push requirements assigned to R04.
+
+### 0.2 — Account data, mutation, and submission
+
+- **R05 / #6** — Prove mailbox identity survives rename and restart, and
+  deletion/recreation gets a distinct identity. Resolve parents and role
+  conflicts deterministically. Derive rights and counts from storage rather
+  than assuming namespace-wide access. Verify change visibility after
+  synthetic IMAP or delivery changes made without going through JMAP.
+- **R06 / #7** — Separate Email identity, mailbox membership, MIME part
+  identity, and blob lookup. Compare Dovecot GUID behavior across copies,
+  moves, UIDVALIDITY resets and index rebuilds. Record the selected
+  Dovecot-native persistence and recovery mechanism for any data that cannot
+  be derived. Implement bounded expiring upload storage per account, the Core
+  upload response, raw message and MIME-part downloads, filename and media
+  type handling, and streaming checks for truncation and quota. Verify
+  upload expiration and that identical content provides no cross-account
+  access. Cover malformed MIME, transfer encodings and body value truncation.
+- **R07 / #8** — Track state separately by account and data type. Exercise
+  mailbox removal, expunge, multi-mailbox membership, restart and journal
+  retention. Check that paginated changes finish at the correct state and
+  that unavailable history returns the RFC error. Bind query state to the
+  query and ordering, with stable tie-breaks and accurate
+  `canCalculateChanges`. Include Mailbox/query, Mailbox/queryChanges,
+  Thread/get and Thread/changes in the R07 method inventory, alongside the
+  listed Email and Mailbox methods.
+- **R08 / #9** — Inventory RFC 8621 write methods including Email/import
+  and Email/copy, with defined results for requests involving unsupported
+  destination accounts. Check `ifInState` within the mutation's concurrency
+  boundary and preserve object-level outcomes for mixed-success requests.
+  Prove the consistency of a single Email mutation spanning mailboxes before
+  enabling it. Inject storage errors in tests around commit boundaries and
+  verify retry behavior, state advancement, recovery, and visibility to
+  concurrent Dovecot readers. Derive quota and ACL results from storage.
+- **R09 / #10** — Include Identity and EmailSubmission in the RFC method
+  inventory, including submission queries and query changes. Verify the
+  authorized sender identity and envelope separately from message headers.
+  Use a container-only SMTP sink to test accepted, rejected and ambiguous
+  outcomes. Establish where submission state survives worker restart and
+  how an ambiguous transport outcome is reconciled before retry. Verify
+  `onSuccessUpdateEmail` and `onSuccessDestroyEmail` reporting after handoff.
+  Keep submission capability gated on the complete method and behavior
+  matrix.
+
+### 0.3 — Search, hardening, and integration
+
+- **R10 / #11** — Build typed search criteria, apply the same authorization
+  to search and direct lookup, and distinguish RFC filter conditions from
+  comparator properties. Exercise ties, Unicode, address matching,
+  anchors, filter combinations and query differences after external mail
+  changes. Use the base Mail capability for these methods. Before enabling
+  it, walk RFC 8621 across Mailbox, Thread, Email, SearchSnippet and
+  applicable Core methods, with an executable positive and negative
+  case for each advertised behavior. Carry gaps into the owning issue
+  before merge.
+- **R11 / #12** — Verify framing and resource bounds at each layer,
+  including streaming and cancellation, concurrency saturation, and worker
+  timeout cleanup. Exercise redaction of credentials, request headers,
+  sensitive URL components and mail data. Re-run this matrix against the
+  assembled feature set at R15.
+- **R12 / #13** — Run a fresh Dovecot instance and the actual packaged
+  worker against disposable users, namespaces and SMTP fixtures. Use
+  container-local IMAP and delivery fixtures to exercise interleaving with
+  JMAP. The harness can land after R04 and each later feature PR adds its
+  cases. Release evidence includes the assembled session, sync, upload,
+  import, read, search, mutation and submission flows. Capture versions,
+  assertions executed, and sanitized diagnostics. Tear down all volumes
+  and processes on both success and failure.
+
+### 1.0 — Package, documentation, and release gates
+
+- **R13 / #14** — Build from a clean checkout and install the resulting DEB
+  in a clean container. Check ABI and package metadata, config preservation
+  over upgrade, default disabled startup, opt-in startup, and removal.
+  Install the actual modules and smoke-test a request against the package.
+- **R14 / #15** — Cover the supported methods and settings, limitations
+  by storage backend, auth and proxy setup, package lifecycle, and error
+  diagnostics in docs. Verify each required quality check executes with its
+  real inputs and records results. Run strict MkDocs validation.
+- **R15 / #16** — Verify every issue against its corresponding merged PR
+  and verify the final head in Docker. Require the full protocol,
+  isolation, restart, failure recovery, and installed-package matrices.
+  Obtain current-head independent, CodeRabbit and Copilot review evidence
+  under the release policy. Publish the tested CalVer artifact only after
+  the owner authorizes release. Close each milestone when its issues and
+  milestone acceptance checks are complete.
+
+### GitHub execution record
+
+For each R01–R15 issue, record its PR URL, reviewed head SHA, merged commit,
+and Docker evidence. Compare the seeded issue body with the checkpoints
+above before implementation, and carry scope corrections into the owning
+issue and its roadmap PR. Verify merged dependencies from GitHub and
+current `main` before creating the branch. Parallel PRs need separate
+worktrees and disjoint shared files. Treat harness or hardening work merged
+early as a foundation and exercise newly added features in their own PRs
+and again in the final assembled gate.
