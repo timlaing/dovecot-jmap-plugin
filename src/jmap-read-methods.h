@@ -12,6 +12,13 @@
 #define JMAP_MAX_QUERY_LIMIT 256U
 #define JMAP_MAX_CHANGES 256U
 
+#include "jmap-mailbox.h"
+
+const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
+	const char *account_id,
+	const ARRAY_TYPE(jmap_mailbox_record) *records,
+	ARRAY_TYPE(const_string) *ids_r);
+
 void jmap_mailbox_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args, struct json_tree_node *response_args,
 	struct json_tree *tree, struct json_tree_node *created_ids,

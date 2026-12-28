@@ -49,27 +49,7 @@ static int jmap_arg_int(const struct json_tree_node *args,
 	return (int)val;
 }
 
-static void jmap_method_fail(struct json_tree_node *responses,
-			     enum jmap_error_kind kind, const char *detail,
-			     const char *call_id)
-{
-	struct json_tree_node *resp, *err;
-	string_t *urn = t_str_new(128);
-
-	resp = json_tree_node_add_array(responses, NULL);
-	(void)json_tree_node_add_string(resp, NULL, "error");
-	err = json_tree_node_add_object(resp, NULL);
-	str_append(urn, "urn:ietf:params:jmap:error:");
-	str_append(urn, jmap_error_type(kind));
-	(void)json_tree_node_add_string(err, "type", str_c(urn));
-	(void)json_tree_node_add_string(err, "title", jmap_error_title(kind));
-	(void)json_tree_node_add_string(err, "detail", detail);
-	(void)json_tree_node_add_number_int(err, "status",
-					    jmap_error_status(kind));
-	(void)json_tree_node_add_string(resp, NULL, call_id);
-}
-
-static const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
+const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
 				      const char *account_id,
 				      const ARRAY_TYPE(jmap_mailbox_record) *records,
 				      ARRAY_TYPE(const_string) *ids_r)
@@ -158,7 +138,7 @@ static void jmap_changes_common(struct json_tree_node *responses,
 	}
 	if (jmap_state_journal_get(pool_datastack_create(), state_dir,
 				   account_id, since, &old_ids) < 0) {
-		jmap_method_fail(responses, JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
+		jmap_method_error_response(responses, JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
 			"Cannot calculate changes from the given sinceState",
 			call_id);
 		return;
@@ -276,7 +256,7 @@ void jmap_mailbox_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
 			       &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}
@@ -303,7 +283,7 @@ void jmap_mailbox_query_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
 			       &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}
@@ -332,7 +312,7 @@ void jmap_mailbox_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
 			       &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}
@@ -353,7 +333,7 @@ void jmap_mailbox_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	}
 	if (jmap_state_journal_get(pool_datastack_create(), ctx->state_dir,
 				   ctx->account_id, since, &old_ids) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
+		jmap_method_error_response(method_responses, JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
 			"Cannot calculate query changes from sinceQueryState",
 			call_id);
 		return;
@@ -383,7 +363,7 @@ void jmap_email_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_email_list(ctx->mail_user, pool_datastack_create(),
 			    &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}
@@ -409,7 +389,7 @@ void jmap_email_query_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_email_list(ctx->mail_user, pool_datastack_create(),
 			    &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}
@@ -438,7 +418,7 @@ void jmap_email_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_email_list(ctx->mail_user, pool_datastack_create(),
 			    &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}
@@ -459,7 +439,7 @@ void jmap_email_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	}
 	if (jmap_state_journal_get(pool_datastack_create(), ctx->state_dir,
 				   ctx->account_id, since, &old_ids) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
+		jmap_method_error_response(method_responses, JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
 			"Cannot calculate query changes from sinceQueryState",
 			call_id);
 		return;
@@ -492,7 +472,7 @@ void jmap_thread_get_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_email_list(ctx->mail_user, pool_datastack_create(),
 			    &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}
@@ -529,7 +509,7 @@ void jmap_thread_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    jmap_email_list(ctx->mail_user, pool_datastack_create(),
 			    &records, &error) < 0) {
-		jmap_method_fail(method_responses, JMAP_ERROR_SERVER_ERROR,
+		jmap_method_error_response(method_responses, JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
 	}

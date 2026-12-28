@@ -11,6 +11,7 @@
 #include "jmap-mailbox.h"
 #include "jmap-read-methods.h"
 #include "jmap-request.h"
+#include "jmap-write-methods.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,10 @@ static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Email/queryChanges", JMAP_MAIL_CAPABILITY, jmap_email_query_changes_handler },
 	{ "Thread/get", JMAP_MAIL_CAPABILITY, jmap_thread_get_handler },
 	{ "Thread/changes", JMAP_MAIL_CAPABILITY, jmap_thread_changes_handler },
+	{ "Mailbox/set", JMAP_MAIL_CAPABILITY, jmap_mailbox_set_handler },
+	{ "Email/set", JMAP_MAIL_CAPABILITY, jmap_email_set_handler },
+	{ "Email/import", JMAP_MAIL_CAPABILITY, jmap_email_import_handler },
+	{ "Email/copy", JMAP_MAIL_CAPABILITY, jmap_email_copy_handler },
 	{ NULL, NULL, NULL }
 };
 
@@ -164,27 +169,6 @@ static bool jmap_resolve_node(const struct json_tree_node *src,
 	}
 }
 
-static void jmap_add_method_error(struct json_tree_node *responses,
-				  enum jmap_error_kind kind, const char *detail,
-				  const char *call_id)
-{
-	struct json_tree_node *resp, *err;
-	string_t *urn = t_str_new(128);
-
-	resp = json_tree_node_add_array(responses, NULL);
-	(void)json_tree_node_add_string(resp, NULL, "error");
-	err = json_tree_node_add_object(resp, NULL);
-	str_append(urn, "urn:ietf:params:jmap:error:");
-	str_append(urn, jmap_error_type(kind));
-	(void)json_tree_node_add_string(err, "type", str_c(urn));
-	(void)json_tree_node_add_string(err, "title", jmap_error_title(kind));
-	(void)json_tree_node_add_string(err, "detail",
-					detail == NULL ? "" : detail);
-	(void)json_tree_node_add_number_int(err, "status",
-					    jmap_error_status(kind));
-	(void)json_tree_node_add_string(resp, NULL, call_id);
-}
-
 unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 				      const char *body, size_t body_len,
 				      const char *const *capabilities,
@@ -233,7 +217,7 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 		handler = jmap_find_handler(call->method, req.using,
 					    &required_cap);
 		if (handler == NULL) {
-			jmap_add_method_error(responses,
+			jmap_method_error_response(responses,
 				required_cap == NULL ? JMAP_ERROR_UNKNOWN_METHOD :
 					JMAP_ERROR_UNKNOWN_CAPABILITY,
 				required_cap == NULL ? "Unknown method" :
@@ -262,7 +246,7 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 			}
 			if (!ok) {
 				json_tree_unref(&resolved_tree);
-				jmap_add_method_error(responses,
+				jmap_method_error_response(responses,
 					JMAP_ERROR_INVALID_REQUEST,
 					resolve_error, call->call_id);
 				continue;
@@ -286,9 +270,23 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 			}
 		}
 		json_tree_unref(&resolved_tree);
-		handler(ctx, args, args, out, created_ids, responses,
-			call->call_id);
 		(void)json_tree_node_add_string(resp, NULL, call->call_id);
+		{
+			struct json_tree_node *call_created =
+				json_tree_node_add_object(resp, NULL);
+			handler(ctx, args, args, out, call_created, responses,
+				call->call_id);
+			{
+				struct json_tree_node *child;
+				for (child = json_tree_node_get_child(call_created);
+				     child != NULL;
+				     child = json_tree_node_get_next(child)) {
+					(void)json_tree_node_add_string(created_ids,
+						json_tree_node_get_name(child),
+						json_tree_node_get_str(child));
+				}
+			}
+		}
 	}
 
 	jmap_request_free(&req);

@@ -8,6 +8,7 @@
 #include "str.h"
 #include "jmap-errors.h"
 #include "jmap-json.h"
+#include "jmap-request.h"
 
 const char *jmap_error_type(enum jmap_error_kind kind)
 {
@@ -115,4 +116,25 @@ void jmap_error_problem(struct ostream *output, enum jmap_error_kind kind,
 		"application/problem+json; charset=utf-8", text, strlen(text),
 		extra_headers);
 	json_tree_unref(&tree);
+}
+
+void jmap_method_error_response(struct json_tree_node *method_responses,
+				enum jmap_error_kind kind, const char *detail,
+				const char *call_id)
+{
+	struct json_tree_node *resp, *err;
+	string_t *urn = t_str_new(128);
+
+	resp = json_tree_node_add_array(method_responses, NULL);
+	(void)json_tree_node_add_string(resp, NULL, "error");
+	err = json_tree_node_add_object(resp, NULL);
+	str_append(urn, "urn:ietf:params:jmap:error:");
+	str_append(urn, jmap_error_type(kind));
+	(void)json_tree_node_add_string(err, "type", str_c(urn));
+	(void)json_tree_node_add_string(err, "title", jmap_error_title(kind));
+	(void)json_tree_node_add_string(err, "detail",
+					detail == NULL ? "" : detail);
+	(void)json_tree_node_add_number_int(err, "status",
+					    jmap_error_status(kind));
+	(void)json_tree_node_add_string(resp, NULL, call_id);
 }

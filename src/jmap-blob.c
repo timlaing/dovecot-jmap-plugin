@@ -235,6 +235,25 @@ static int jmap_blob_read_message(struct mail_user *user, const char *blob_id,
 	return -1;
 }
 
+char *jmap_blob_read_upload(const char *state_dir, const char *account_id,
+			    const char *blob_id, size_t *size_r)
+{
+	const char *file;
+
+	if (state_dir == NULL || account_id == NULL ||
+	    !jmap_blob_id_is_valid(blob_id) ||
+	    strncmp(blob_id, "up_", 3) != 0)
+		return NULL;
+	{
+		/* derive same account directory as jmap_upload_dir() */
+		unsigned char digest[SHA256_RESULTLEN];
+		sha256_get_digest(account_id, strlen(account_id), digest);
+		file = t_strconcat(state_dir, "/jmap-uploads/",
+			binary_to_hex(digest, 8), "/", blob_id, NULL);
+	}
+	return jmap_read_bounded_file(file, 10485760, size_r);
+}
+
 void jmap_download_handle(struct jmap_request_context *ctx,
 			  const char *path, const char *query)
 {

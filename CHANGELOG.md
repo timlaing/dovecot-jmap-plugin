@@ -23,6 +23,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   account-scoped Core upload/download endpoints with expiring blob storage.
 - Read-only Mail, Email and Thread methods (`get`, `changes`, `query`,
   `queryChanges`) with account-scoped state tokens and a bounded change journal.
+- Write methods (`Mailbox/set`, `Email/set`, `Email/import`, `Email/copy`) with
+  per-object outcomes, `ifInState` checks and request-scoped `createdIds`.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.
