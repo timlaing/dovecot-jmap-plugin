@@ -105,6 +105,8 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 		dctx.settings = ctx->settings;
 		dctx.identity = ctx->identity;
 		dctx.mail_user = ctx->mail_user;
+		dctx.state_dir = ctx->state_dir;
+		dctx.account_id = jmap_account_id(ctx->identity->username);
 		status = jmap_core_handle_request(&dctx, ctx->req->body,
 			ctx->req->body_len,
 			jmap_server_capabilities(ctx->settings),

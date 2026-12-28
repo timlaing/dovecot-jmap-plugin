@@ -23,6 +23,8 @@ struct jmap_dispatch_ctx {
 	const struct jmap_settings *settings;
 	const struct jmap_identity *identity;
 	struct mail_user *mail_user;
+	const char *state_dir;
+	const char *account_id;
 };
 
 typedef void (*jmap_method_handler_t)(const struct jmap_dispatch_ctx *ctx,
