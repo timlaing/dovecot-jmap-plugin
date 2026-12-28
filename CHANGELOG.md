@@ -21,6 +21,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   `jmap_staged_features`).
 - RFC 8621 Email model, bounded MIME/header serialization, `Email/get`, and
   account-scoped Core upload/download endpoints with expiring blob storage.
+- Read-only Mail, Email and Thread methods (`get`, `changes`, `query`,
+  `queryChanges`) with account-scoped state tokens and a bounded change journal.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.

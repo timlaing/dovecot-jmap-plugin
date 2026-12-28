@@ -9,6 +9,7 @@
 #include "jmap-dispatch.h"
 #include "jmap-email.h"
 #include "jmap-mailbox.h"
+#include "jmap-read-methods.h"
 #include "jmap-request.h"
 
 #include <stdlib.h>
@@ -30,6 +31,14 @@ static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Core/echo", JMAP_CORE_CAPABILITY, jmap_echo_handler },
 	{ "Mailbox/get", JMAP_MAIL_CAPABILITY, jmap_mailbox_get_handler },
 	{ "Email/get", JMAP_MAIL_CAPABILITY, jmap_email_get_handler },
+	{ "Mailbox/changes", JMAP_MAIL_CAPABILITY, jmap_mailbox_changes_handler },
+	{ "Mailbox/query", JMAP_MAIL_CAPABILITY, jmap_mailbox_query_handler },
+	{ "Mailbox/queryChanges", JMAP_MAIL_CAPABILITY, jmap_mailbox_query_changes_handler },
+	{ "Email/changes", JMAP_MAIL_CAPABILITY, jmap_email_changes_handler },
+	{ "Email/query", JMAP_MAIL_CAPABILITY, jmap_email_query_handler },
+	{ "Email/queryChanges", JMAP_MAIL_CAPABILITY, jmap_email_query_changes_handler },
+	{ "Thread/get", JMAP_MAIL_CAPABILITY, jmap_thread_get_handler },
+	{ "Thread/changes", JMAP_MAIL_CAPABILITY, jmap_thread_changes_handler },
 	{ NULL, NULL, NULL }
 };
 

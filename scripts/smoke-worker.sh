@@ -210,7 +210,8 @@ wait "$DISABLED_WORKER" 2>/dev/null || true
 
 if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
       "${JMAP_MAIL_CHECKS:-0}" == "1" || \
-      "${JMAP_BLOB_CHECKS:-0}" == "1" ]]; then
+      "${JMAP_BLOB_CHECKS:-0}" == "1" || \
+      "${JMAP_READ_CHECKS:-0}" == "1" ]]; then
   post_check() {
     local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
     local actual
@@ -225,6 +226,7 @@ if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
       printf 'FAIL POST expected %s and %s, got %s\n' \
         "$expected" "$expect_text" "$actual" >&2
       cat "$TMPDIR/response" >&2
+      cat "$TMPDIR/worker.log" >&2
       exit 1
     fi
   }
@@ -327,8 +329,31 @@ if [[ "${JMAP_BLOB_CHECKS:-0}" == "1" ]]; then
   check_status 404 bob bob-pass "http://127.0.0.1:18080/jmap/download/$account_id/$up_blob/note.txt"
 fi
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s\n' \
+if [[ "${JMAP_READ_CHECKS:-0}" == "1" ]]; then
+  local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/query\",{},\"c1\"],[\"Email/query\",{},\"c2\"],[\"Thread/get\",{},\"c3\"]]}" \
+    '"resultIds"'
+  for field in '"total":1' '"emailIds"' '"state":"mb:' '"state":"em:'; do
+    grep -qF "$field" "$TMPDIR/response" || {
+      printf 'FAIL read query missing %s: %s\n' "$field" \
+        "$(cat "$TMPDIR/response")" >&2
+      exit 1
+    }
+  done
+  mb_state="$(grep -o '"state":"mb:[a-f0-9]*"' "$TMPDIR/response" | head -1 | cut -d'"' -f4)"
+  [[ -n "$mb_state" ]]
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/changes\",{\"sinceState\":\"$mb_state\"},\"c1\"],[\"Mailbox/queryChanges\",{\"sinceQueryState\":\"$mb_state\"},\"c2\"]]}" \
+    '"hasMoreChanges":false'
+  post_check 200 alice alice-pass \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/changes\",{\"sinceState\":\"em:deadbeef\"},\"c1\"],[\"Thread/changes\",{\"sinceState\":\"th:deadbeef\"},\"c2\"]]}" \
+    'cannotCalculateChanges'
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s%s\n' \
   "${JMAP_CORE_CHECKS:+ /core-engine}" \
   "${JMAP_SESSION_CHECKS:+ /session}" \
   "${JMAP_MAIL_CHECKS:+ /mailbox-model}" \
-  "${JMAP_BLOB_CHECKS:+ /email-blob}"
+  "${JMAP_BLOB_CHECKS:+ /email-blob}" \
+  "${JMAP_READ_CHECKS:+ /read-methods}"
