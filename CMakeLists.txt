@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
+cmake_minimum_required(VERSION 3.19 FATAL_ERROR)
 
 set(JMAP_VERSION "0.0.0" CACHE STRING "Version used for release packages")
 project(dovecot-jmap-plugin VERSION ${JMAP_VERSION} LANGUAGES C)
@@ -89,8 +89,13 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "dovecot-core (>= 2.4.2), libc6")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SECTION "mail")
 set(CPACK_STRIP_FILES TRUE)
+# Normalise control-file permissions: git does not record 0644 vs 0664, and
+# lintian rejects a non-0644 conffiles entry regardless of checkout umask.
+configure_file(packaging/conffiles "${CMAKE_CURRENT_BINARY_DIR}/conffiles" COPYONLY)
+file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/conffiles"
+    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
-    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/conffiles")
+    "${CMAKE_CURRENT_BINARY_DIR}/conffiles")
 
 include(CPack)
 

@@ -27,7 +27,7 @@ server.
 | -------- | --------------------------------------------------- |
 | Dovecot  | 2.4.2 and later in the 2.4 series                   |
 | Language | C99                                                 |
-| Build    | CMake 3.16+, GCC/Clang with `-Wall -Wextra -Werror` |
+| Build    | CMake 3.19+, GCC/Clang with `-Wall -Wextra -Werror` |
 | CI OS    | Ubuntu 26.04 (`dovecot-dev`)                        |
 | Package  | Debian/Ubuntu `.deb` via CPack                      |
 

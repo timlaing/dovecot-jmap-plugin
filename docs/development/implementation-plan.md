@@ -34,7 +34,7 @@ It covers:
 | ------------------------- | -------------------------------------------------------------------------------------- |
 | Language                  | C99, `-Wall -Wextra -Werror`                                                           |
 | Target                    | Dovecot 2.4.2+ (2.4 series only)                                                       |
-| Build                     | CMake 3.16+, GCC/Clang, `libdovecot`, `libdovecot-storage`                             |
+| Build                     | CMake 3.19+, GCC/Clang, `libdovecot`, `libdovecot-storage`                             |
 | Authoritative environment | Ubuntu 26.04 container (`dev/Dockerfile`, `dev/compose.yml`)                           |
 | Licence                   | MIT for this project's own code                                                        |
 | Merge policy              | Squash only; PR required; `CI / gate` required; 0 bypass actors                        |
