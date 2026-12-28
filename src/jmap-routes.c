@@ -6,6 +6,7 @@
 
 #include "lib.h"
 #include "str.h"
+#include "jmap-blob.h"
 #include "jmap-dispatch.h"
 #include "jmap-errors.h"
 #include "jmap-json.h"
@@ -63,8 +64,18 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 	const char *well_known = JMAP_WELL_KNOWN_PATH;
 	const char *session_path = t_strconcat(prefix, "session", NULL);
 	const char *eventsource_prefix = t_strconcat(prefix, "eventsource/", NULL);
+	const char *download_prefix = t_strconcat(prefix, "download/", NULL);
+	const char *upload_prefix = t_strconcat(prefix, "upload/", NULL);
+	const char *query = strchr(ctx->req->target, '?');
 
 	if (strcmp(ctx->req->method, "GET") == 0 &&
+	    strncmp(path, download_prefix, strlen(download_prefix)) == 0) {
+		jmap_download_handle(ctx, path,
+			query == NULL ? NULL : query + 1);
+	} else if (strcmp(ctx->req->method, "POST") == 0 &&
+		   strncmp(path, upload_prefix, strlen(upload_prefix)) == 0) {
+		jmap_upload_handle(ctx, path);
+	} else if (strcmp(ctx->req->method, "GET") == 0 &&
 	    strcmp(path, well_known) == 0) {
 		string_t *headers = t_str_new(128);
 		str_printfa(headers, "Location: %s\r\n", session_path);

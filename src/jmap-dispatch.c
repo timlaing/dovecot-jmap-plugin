@@ -7,6 +7,7 @@
 #include "lib.h"
 #include "str.h"
 #include "jmap-dispatch.h"
+#include "jmap-email.h"
 #include "jmap-mailbox.h"
 #include "jmap-request.h"
 
@@ -28,6 +29,7 @@ static void jmap_echo_handler(const struct jmap_dispatch_ctx *ctx ATTR_UNUSED,
 static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Core/echo", JMAP_CORE_CAPABILITY, jmap_echo_handler },
 	{ "Mailbox/get", JMAP_MAIL_CAPABILITY, jmap_mailbox_get_handler },
+	{ "Email/get", JMAP_MAIL_CAPABILITY, jmap_email_get_handler },
 	{ NULL, NULL, NULL }
 };
 

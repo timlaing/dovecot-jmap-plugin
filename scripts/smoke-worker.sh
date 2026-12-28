@@ -77,6 +77,7 @@ cat > "$TMPDIR/dovecot.conf" <<EOF
 dovecot_config_version = 2.4.0
 dovecot_storage_version = 2.4.0
 base_dir = $TMPDIR/run
+state_dir = $TMPDIR/run
 log_path = $TMPDIR/dovecot.log
 info_log_path = $TMPDIR/dovecot-info.log
 debug_log_path = $TMPDIR/dovecot-debug.log
@@ -117,6 +118,10 @@ EOF
 
 dovecot -c "$TMPDIR/dovecot.conf"
 DOVECOT_STARTED=1
+# Synthetic container fixture: allow the isolated mail UIDs to create
+# expiring upload blobs under the worker's state directory.
+mkdir -p "$TMPDIR/run/jmap-uploads"
+chmod 0777 "$TMPDIR/run" "$TMPDIR/run/jmap-uploads"
 for _ in $(seq 1 30); do
   if [[ -S "$TMPDIR/run/auth-client" ]]; then
     break
@@ -204,7 +209,8 @@ kill "$DISABLED_WORKER" 2>/dev/null || true
 wait "$DISABLED_WORKER" 2>/dev/null || true
 
 if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
-      "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
+      "${JMAP_MAIL_CHECKS:-0}" == "1" || \
+      "${JMAP_BLOB_CHECKS:-0}" == "1" ]]; then
   post_check() {
     local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
     local actual
@@ -280,7 +286,49 @@ if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
   fi
 fi
 
-printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s\n' \
+if [[ "${JMAP_BLOB_CHECKS:-0}" == "1" ]]; then
+  printf 'machine 127.0.0.1\n  login alice\n  password alice-pass\n' \
+    > "$TMPDIR/curl-netrc"
+  curl --basic --netrc-file "$TMPDIR/curl-netrc" -s \
+    http://127.0.0.1:18080/jmap/session > "$TMPDIR/session"
+  account_id="$(grep -o 'acc_[a-f0-9]*' "$TMPDIR/session" | head -1)"
+  [[ -n "$account_id" ]]
+  post_check 200 alice alice-pass \
+    '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/get",{},"c1"]]}' \
+    '"subject":"Synthetic fixture message"'
+  for field in '"bodyStructure"' '"bodyValues"' '"hasAttachment":false' \
+               '"mailboxIds"' '"blobId":"bl_'; do
+    grep -qF "$field" "$TMPDIR/response" || {
+      printf 'FAIL Email/get missing %s: %s\n' "$field" \
+        "$(cat "$TMPDIR/response")" >&2
+      exit 1
+    }
+  done
+  email_blob="$(grep -o '"blobId":"bl_[a-f0-9]*"' "$TMPDIR/response" | head -1 | cut -d'"' -f4)"
+  [[ -n "$email_blob" ]]
+  check_status 200 alice alice-pass "http://127.0.0.1:18080/jmap/download/$account_id/$email_blob/message.eml?accept=text/plain"
+  grep -qF 'Subject: Synthetic fixture message' "$TMPDIR/response"
+  check_status 404 bob bob-pass "http://127.0.0.1:18080/jmap/download/$account_id/$email_blob/message.eml"
+  check_status 404 alice alice-pass "http://127.0.0.1:18080/jmap/download/$account_id/up_bad/../secret"
+
+  up_code="$(timeout 15 curl --basic --netrc-file "$TMPDIR/curl-netrc" -s \
+    -o "$TMPDIR/upload-response" -w '%{http_code}' \
+    -H 'Content-Type: text/plain' --data-binary 'synthetic-blob-payload' \
+    "http://127.0.0.1:18080/jmap/upload/$account_id/" || true)"
+  if [[ "$up_code" != "201" ]] || \
+     ! grep -qF '"blobId":"up_' "$TMPDIR/upload-response"; then
+    printf 'FAIL upload expected 201: %s %s\n' "$up_code" \
+      "$(cat "$TMPDIR/upload-response")" >&2
+    exit 1
+  fi
+  up_blob="$(grep -o '"blobId":"up_[a-f0-9]*"' "$TMPDIR/upload-response" | head -1 | cut -d'"' -f4)"
+  check_status 200 alice alice-pass "http://127.0.0.1:18080/jmap/download/$account_id/$up_blob/note.txt"
+  grep -qF 'synthetic-blob-payload' "$TMPDIR/response"
+  check_status 404 bob bob-pass "http://127.0.0.1:18080/jmap/download/$account_id/$up_blob/note.txt"
+fi
+
+printf 'PASS worker smoke: disabled/unauthenticated/auth-failure/two-accounts/oversized-body%s%s%s%s\n' \
   "${JMAP_CORE_CHECKS:+ /core-engine}" \
   "${JMAP_SESSION_CHECKS:+ /session}" \
-  "${JMAP_MAIL_CHECKS:+ /mailbox-model}"
+  "${JMAP_MAIL_CHECKS:+ /mailbox-model}" \
+  "${JMAP_BLOB_CHECKS:+ /email-blob}"

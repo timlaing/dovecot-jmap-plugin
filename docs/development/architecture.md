@@ -44,3 +44,21 @@ data through `libdovecot-storage` under the authenticated account.
 4. Parse RFC 8620 request envelope; check capabilities and method bounds.
 5. Dispatch methods against Dovecot storage; serialize RFC 8620/8621 responses.
 6. Return structured problem details for every error class; release storage.
+
+## Identity and blob persistence (Maildir backend)
+
+- Mailbox IDs are derived from Dovecot's 128-bit mailbox GUID
+  (`MAILBOX_METADATA_GUID`), which persists across rename and worker restart;
+  deleting and recreating a mailbox produces a distinct GUID.
+- Email IDs and `blobId`s are SHA-256 prefixes of Dovecot's per-message GUID
+  (`MAIL_FETCH_GUID`, Maildir file identity). On backends without a stored
+  message GUID, the deterministic fallback is `<mailbox GUID>:<UID>`;
+  UIDVALIDITY reset or index rebuild recovery therefore depends on Dovecot's
+  native GUID/UID persistence, and no separate ID database is maintained.
+- Uploaded blobs are stored in an account-scoped, mode-0700 directory under
+  Dovecot's `state_dir` / `base_dir`, hashed by opaque account ID, and expire
+  after one hour. Identical bytes uploaded by different accounts never share
+  a directory or blob lookup path.
+
+Thread counts are currently approximated 1:1 with messages and MIME body
+values are bounded text snapshots; active HTML is never rendered or fetched.

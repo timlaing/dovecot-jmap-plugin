@@ -209,6 +209,9 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 		ctx.mail_user = mail_user;
 		ctx.output = conn->output;
 		ctx.request_id = "-";
+		ctx.state_dir = worker.mss->state_dir != NULL &&
+			worker.mss->state_dir[0] != '\0' ?
+			worker.mss->state_dir : worker.mss->base_dir;
 		jmap_worker_handle(&ctx);
 	}
 	mail_user_unref(&mail_user);

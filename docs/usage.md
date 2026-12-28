@@ -31,10 +31,10 @@ account authorization. Mail and submission capabilities remain gated behind
 `POST /jmap/` accepts a JMAP request envelope with `using`, `methodCalls`,
 and optional `createdIds`. Capabilities currently implemented:
 
-| Capability                  | Methods                |
-| --------------------------- | ---------------------- |
-| `urn:ietf:params:jmap:core` | `Core/echo`            |
-| `urn:ietf:params:jmap:mail` | `Mailbox/get` (staged) |
+| Capability                  | Methods                             |
+| --------------------------- | ----------------------------------- |
+| `urn:ietf:params:jmap:core` | `Core/echo`                         |
+| `urn:ietf:params:jmap:mail` | `Mailbox/get`, `Email/get` (staged) |
 
 Mail (`urn:ietf:params:jmap:mail`) and submission
 (`urn:ietf:params:jmap:submission`) capabilities are staged behind

@@ -23,6 +23,7 @@ struct jmap_request_context {
 	struct mail_user *mail_user;
 	struct ostream *output;
 	const char *request_id;
+	const char *state_dir;
 };
 
 void jmap_worker_handle(struct jmap_request_context *ctx);
