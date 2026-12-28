@@ -65,9 +65,9 @@ ID, the `roadmap` label, the milestone and a cycle-free dependency graph
 - `shellcheck scripts/*.sh`, `actionlint`, `yamllint .`,
   `markdownlint-cli2`, `uv run --locked --no-build mkdocs build --strict`: pass.
 - `.opencode/` copied and adapted from `~/Repos/pyicloud`, all embedded secrets
-  stripped, kept local and gitignored. Authoritative plan tracked at
-  `docs/development/implementation-plan.md` with local working copy in
-  `.opencode/plans/dovecot-jmap-plugin-implementation-plan.md`.
+  stripped, kept local and gitignored. Authoritative plan:
+  `.opencode/plans/dovecot-jmap-plugin-implementation-plan.md`, mirrored
+  verbatim at `docs/development/implementation-plan.md`.
 
 ## Not configured yet
 
