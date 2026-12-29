@@ -17,8 +17,7 @@ and listener settings in `/etc/dovecot/conf.d/95-jmap.conf` before enabling it.
   file-backed state.
 - Debian packaging is validated by CI (`lintian --fail-on error`) for amd64 and
   arm64; line coverage is above 90%.
-- Release `2026.12.1` provides attested amd64 and arm64 `.deb` packages;
-  publication is gated on owner authorization.
+- Release `2026.12.0` provides attested amd64 and arm64 `.deb` packages.
 
 ## Supported versions
 
