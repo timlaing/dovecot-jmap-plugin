@@ -33,6 +33,15 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
             build-essential cmake dovecot-core dovecot-dev lintian
+      - name: Validate CalVer version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]+$ ]]; then
+            echo "version must be CalVer YYYY.MM.N (e.g. 2026.12.1)" >&2
+            exit 1
+          fi
       - name: Configure
         env:
           VERSION: ${{ inputs.version }}
@@ -60,6 +69,19 @@ jobs:
             gh release create "$VERSION" dist/*.deb \
               --draft --title "dovecot-jmap-plugin $VERSION" --generate-notes
           fi
+      - name: Verify draft status (no publication without owner authorization)
+        if: ${{ !inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          is_draft="$(gh release view "$VERSION" --json isDraft --jq '.isDraft')"
+          if [[ "$is_draft" != "true" ]]; then
+            echo "release is not a draft; refusing to continue" >&2
+            exit 1
+          fi
+          echo "Verified draft release $VERSION with attested .deb artifact"
       - name: Publish release (owner authorization)
         if: ${{ inputs.publish }}
         env:

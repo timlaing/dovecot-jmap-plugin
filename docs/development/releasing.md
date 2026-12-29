@@ -7,13 +7,18 @@ and are published only with owner authorization.
    [quality gates](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/codecov.yml)
    are green.
 2. Update `CHANGELOG.md`: rename `[Unreleased]` to `[YYYY.MM.N] - YYYY-MM-DD`,
-   leave no empty `[Unreleased]` section and add no comparison-links footer.
-3. Run `.github/workflows/release.yml` via `workflow_dispatch` with the CalVer
-   version and `publish: false`. It builds and lints the `.deb`, attests the
-   artifact, and creates/updates a draft release.
-4. Verify artifact contents and release notes.
-5. Rerun with `publish: true` (or publish the draft via `gh release edit`) to
-   publish and mark latest.
-6. Merge the changelog PR with a Release Drafter label.
+   leave a fresh empty `[Unreleased]` section and add no comparison-links footer.
+3. Validate CI (`0.0.0`) and CalVer packages plus conffile preservation in the
+   container with `scripts/check-package.sh`. It checks `lintian --fail-on error`,
+   module/binary paths, `dovecot-core (>= 2.4.2)`, the conffiles entry and
+   that edits to `/etc/dovecot/conf.d/95-jmap.conf` survive an upgrade.
+4. Run `.github/workflows/release.yml` via `workflow_dispatch` with a CalVer
+   `version` (`YYYY.MM.N`, validated by the workflow) and `publish: false`.
+   It builds and lints the `.deb`, attests the artifact, creates/updates a
+   draft release and verifies it remains a draft.
+5. Verify artifact contents, attestation and release notes (dry run).
+6. Only with explicit owner authorization, publish via `publish: true` (or
+   `gh release edit`) and mark latest; never publish a draft automatically.
+7. Merge the changelog PR with a Release Drafter label.
 
 Never bypass checks or cut a release from an unverified commit.
