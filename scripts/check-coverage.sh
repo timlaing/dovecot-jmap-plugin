@@ -6,10 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 COV_BUILD="${COV_BUILD:-build-coverage}"
-MIN_COVERAGE="${MIN_COVERAGE:-25}"
+MIN_COVERAGE="${MIN_COVERAGE:-90}"
 
 cmake -S . -B "$COV_BUILD" -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_C_FLAGS="--coverage -O0" >/dev/null
+  -DCMAKE_C_FLAGS="--coverage -O0" -DJMAP_GCOV_CHILD=ON >/dev/null
 cmake --build "$COV_BUILD" --parallel >/dev/null
 ctest --test-dir "$COV_BUILD" --output-on-failure
 
@@ -21,6 +21,22 @@ cp /tmp/jmap-cov-stage/etc/dovecot/conf.d/95-jmap.conf \
   /etc/dovecot/conf.d/95-jmap.conf
 if python3 -m pytest --version >/dev/null 2>&1; then
   JMAP_BUILD_DIR="$COV_BUILD" python3 -m pytest -q tests/integration
+fi
+
+# Merge serialized storage-child counter dumps into the main build gcda files.
+if [[ -d /tmp/jmap-gcov-child ]]; then
+  GCOV_FLAT="$(mktemp -d /tmp/jmap-gcov-flat-XXXXXX)"
+  while IFS= read -r -d '' child_gcda; do
+    base="$(basename "$child_gcda")"
+    if [[ -f "$COV_BUILD/CMakeFiles/jmap-core.dir/src/$base" ]]; then
+      cp "$child_gcda" "$GCOV_FLAT/$base"
+    fi
+  done < <(find /tmp/jmap-gcov-child -name '*.gcda' -print0)
+  if [[ -n "$(ls -A "$GCOV_FLAT")" ]]; then
+    gcov-tool merge -o "$COV_BUILD/CMakeFiles/jmap-core.dir/src" \
+      "$GCOV_FLAT" "$COV_BUILD/CMakeFiles/jmap-core.dir/src"
+  fi
+  rm -rf "$GCOV_FLAT" /tmp/jmap-gcov-child
 fi
 
 (

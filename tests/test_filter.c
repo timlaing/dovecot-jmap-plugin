@@ -5,11 +5,14 @@
  */
 
 #include "lib.h"
+#include "jmap-dispatch.h"
 #include "jmap-filter.h"
 #include "jmap-json.h"
 
 #include <stdio.h>
 #include <string.h>
+
+#include "str.h"
 
 static bool parse_filter(pool_t pool, const char *json,
 			 struct jmap_filter_node **root_r)
@@ -101,6 +104,105 @@ int main(void)
 		&root)) {
 		fprintf(stderr, "invalid/oversized filter accepted\n");
 		return 1;
+	}
+	/* Numeric comparator with a string operator hits the default branch. */
+	if (!parse_filter(pool, "{\"field\":\"size\",\"operator\":\"contains\","
+			 "\"value\":\"123\"}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "numeric contains filter should not match\n");
+		return 1;
+	}
+	/* Keyword and mailboxIds comparisons with synthetic records. */
+	{
+		ARRAY_TYPE(jmap_mailbox_record) mailboxes;
+		struct jmap_mailbox_record *m;
+		const char *mb_id = "mb_synthetic";
+		const char *em_id = "em_synthetic";
+		const char *kw = "$seen";
+
+		p_array_init(&email.mailbox_ids, pool, 2);
+		array_append(&email.mailbox_ids, &mb_id, 1);
+		p_array_init(&mailboxes, pool, 2);
+		m = array_append_space(&mailboxes);
+		memset(m, 0, sizeof(*m));
+		m->id = mb_id;
+		m->name = "INBOX";
+		m->vname = "INBOX";
+		(void)em_id;
+
+		if (!parse_filter(pool, "{\"field\":\"keywords\",\"operator\":\"eq\","
+				 "\"value\":\"$seen\"}", &root) ||
+		    !jmap_filter_eval_email(root, &email, &mailboxes) ||
+		    !parse_filter(pool, "{\"field\":\"keywords\","
+				 "\"operator\":\"ne\",\"value\":\"$draft\"}", &root) ||
+		    !jmap_filter_eval_email(root, &email, &mailboxes) ||
+		    !parse_filter(pool, "{\"field\":\"mailboxIds\","
+				 "\"operator\":\"eq\",\"value\":\"INBOX\"}", &root) ||
+		    !jmap_filter_eval_email(root, &email, &mailboxes) ||
+		    !parse_filter(pool, "{\"field\":\"mailboxIds\","
+				 "\"operator\":\"ne\",\"value\":\"Archive\"}", &root) ||
+		    !jmap_filter_eval_email(root, &email, &mailboxes)) {
+			fprintf(stderr, "keyword/mailboxIds filter failed\n");
+			return 1;
+		}
+	}
+	/* Too many conditions (> JMAP_FILTER_MAX_CONDITIONS). */
+	{
+		string_t *json = t_str_new(8192);
+		unsigned int i;
+		str_append(json, "{\"operator\":\"and\",\"conditions\":[");
+		for (i = 0; i < JMAP_FILTER_MAX_CONDITIONS + 2; i++) {
+			if (i > 0)
+				str_append_c(json, ',');
+			str_append(json, "{\"field\":\"subject\",\"operator\":\"eq\","
+				   "\"value\":\"x\"}");
+		}
+		str_append(json, "]}");
+		if (parse_filter(pool, str_c(json), &root)) {
+			fprintf(stderr, "too many filter conditions accepted\n");
+			return 1;
+		}
+	}
+	/* NULL filter node evaluates to TRUE. */
+	if (!jmap_filter_eval_email(NULL, &email, NULL)) {
+		fprintf(stderr, "NULL filter should match\n");
+		return 1;
+	}
+	/* SearchSnippet/get error branches with no mail_user. */
+	{
+		struct jmap_dispatch_ctx ctx;
+		struct json_tree *tree;
+		struct json_tree_node *root_node, *args_node, *resp_node;
+		const char *text;
+
+		memset(&ctx, 0, sizeof(ctx));
+		if (!json_tree_create_object(&root_node))
+			return 1;
+		tree = json_tree_node_get_tree(root_node);
+		args_node = json_tree_node_add_object(root_node, "args");
+		resp_node = json_tree_node_add_object(root_node, "response");
+		jmap_search_snippet_get_handler(&ctx, args_node, resp_node,
+						tree, NULL, NULL, "c1");
+		if (strstr(jmap_json_to_text(tree), "invalidRequest") == NULL) {
+			fprintf(stderr, "missing filter should fail closed\n");
+			return 1;
+		}
+		{
+			struct json_tree_node *filter =
+				json_tree_node_add_object(args_node, "filter");
+			(void)json_tree_node_add_string(filter, "field", "subject");
+			(void)json_tree_node_add_string(filter, "operator", "eq");
+			(void)json_tree_node_add_string(filter, "value", "x");
+		}
+		jmap_search_snippet_get_handler(&ctx, args_node, resp_node,
+						tree, NULL, NULL, "c1");
+		text = jmap_json_to_text(tree);
+		if (strstr(text, "invalidRequest") == NULL ||
+		    strstr(text, "serverError") == NULL) {
+			fprintf(stderr, "snippet error branches missing: %s\n", text);
+			return 1;
+		}
+		json_tree_unref(&tree);
 	}
 	pool_unref(&pool);
 	printf("RFC 8621 filter AST, comparators and bounds OK\n");
