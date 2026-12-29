@@ -7,11 +7,8 @@ An open-source C plugin and HTTP worker adding [JMAP](https://jmap.io/)
 (RFC 8620/8621) support to [Dovecot](https://www.dovecot.org/) 2.4 on a
 self-hosted mail server.
 
-> **Pre-release.** The plugin builds, passes CI and packages as a Debian/Ubuntu
-> `.deb`, but has only been tested against synthetic fixtures in disposable
-> containers. JMAP is disabled by default (`jmap_enabled = no`); review TLS,
-> authentication and listener settings before enabling it, and do not deploy a
-> development build on a real mail server.
+JMAP is disabled by default (`jmap_enabled = no`). Review TLS, authentication
+and listener settings in `/etc/dovecot/conf.d/95-jmap.conf` before enabling it.
 
 ## Project status
 
@@ -20,8 +17,8 @@ self-hosted mail server.
   file-backed state.
 - Debian packaging is validated by CI (`lintian --fail-on error`) for amd64 and
   arm64; line coverage is above 90%.
-- Release `2026.12.1` is prepared as an unpublished draft with attested
-  `.deb` packages.
+- Release `2026.12.1` provides attested amd64 and arm64 `.deb` packages;
+  publication is gated on owner authorization.
 
 ## Supported versions
 

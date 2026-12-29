@@ -3,12 +3,9 @@
 An open-source C99 JMAP (RFC 8620/8621) plugin and HTTP worker for Dovecot 2.4
 on a self-hosted mail server.
 
-!!! warning "Pre-release"
-The plugin builds, passes CI and packages as Debian/Ubuntu `.deb` packages for
-amd64 and arm64, but has been tested only against synthetic fixtures in
-disposable containers. JMAP is disabled by default (`jmap_enabled = no`);
-review TLS, authentication and listener settings before enabling it, and do not
-deploy a development build onto a real mail server.
+!!! note "Disabled by default"
+JMAP is disabled by default (`jmap_enabled = no`). Review TLS, authentication
+and listener settings in `/etc/dovecot/conf.d/95-jmap.conf` before enabling it.
 
 ## Status
 
