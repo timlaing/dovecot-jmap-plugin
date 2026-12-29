@@ -444,19 +444,19 @@ void jmap_submission_get_handler(const struct jmap_dispatch_ctx *ctx,
 
 static void jmap_submission_changes_common(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args,
-	struct json_tree_node *method_responses, const char *call_id,
-	bool query_mode)
+	struct json_tree_node *response_args,
+	struct json_tree_node *method_responses ATTR_UNUSED,
+	const char *call_id, bool query_mode)
 {
 	ARRAY_TYPE(jmap_submission_record) records;
 	ARRAY_TYPE(const_string) ids, old_ids;
 	const char *since = jmap_arg_str(args, query_mode ?
 		"sinceQueryState" : "sinceState");
 	const char *state;
-	struct json_tree_node *resp, *rargs;
 
 	if (jmap_submission_load(pool_datastack_create(), ctx->state_dir,
 				 ctx->account_id, &records) < 0) {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_SERVER_ERROR, "Storage unavailable", call_id);
 		return;
 	}
@@ -465,33 +465,30 @@ static void jmap_submission_changes_common(const struct jmap_dispatch_ctx *ctx,
 		array_count(&ids) == 0 ? NULL : array_front(&ids),
 		array_count(&ids));
 	if (since == NULL || strcmp(since, state) == 0) {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_INVALID_REQUEST, "No state change", call_id);
 		return;
 	}
 	if (jmap_state_journal_get(pool_datastack_create(), ctx->state_dir,
 				   ctx->account_id, since, &old_ids) < 0) {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_CANNOT_CALCULATE_CHANGES,
 			"Cannot calculate changes from the given state",
 			call_id);
 		return;
 	}
-	resp = json_tree_node_add_array(method_responses, NULL);
-	(void)json_tree_node_add_string(resp, NULL, query_mode ?
-		"EmailSubmission/queryChanges" : "EmailSubmission/changes");
-	rargs = json_tree_node_add_object(resp, NULL);
-	(void)json_tree_node_add_string(rargs, "oldState", since);
-	(void)json_tree_node_add_string(rargs, "newState", state);
-	(void)json_tree_node_add_array(rargs, "created");
-	(void)json_tree_node_add_array(rargs, "updated");
-	(void)json_tree_node_add_array(rargs, "destroyed");
-	(void)json_tree_node_add_array(rargs, "added");
-	(void)json_tree_node_add_array(rargs, "removed");
-	(void)json_tree_node_add_boolean(rargs, "hasMoreChanges", FALSE);
-	(void)json_tree_node_add_boolean(rargs, "canCalculateChanges", TRUE);
-	(void)json_tree_node_add_number_int(rargs, "total", array_count(&ids));
-	(void)json_tree_node_add_string(resp, NULL, call_id);
+	(void)json_tree_node_add_string(response_args, "oldState", since);
+	(void)json_tree_node_add_string(response_args, "newState", state);
+	(void)json_tree_node_add_array(response_args, "created");
+	(void)json_tree_node_add_array(response_args, "updated");
+	(void)json_tree_node_add_array(response_args, "destroyed");
+	(void)json_tree_node_add_array(response_args, "added");
+	(void)json_tree_node_add_array(response_args, "removed");
+	(void)json_tree_node_add_boolean(response_args, "hasMoreChanges", FALSE);
+	(void)json_tree_node_add_boolean(response_args,
+		"canCalculateChanges", TRUE);
+	(void)json_tree_node_add_number_int(response_args, "total",
+					    array_count(&ids));
 }
 
 void jmap_submission_changes_handler(const struct jmap_dispatch_ctx *ctx,
@@ -499,9 +496,10 @@ void jmap_submission_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *response_args ATTR_UNUSED,
 	struct json_tree *tree ATTR_UNUSED,
 	struct json_tree_node *created_ids ATTR_UNUSED,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED, const char *call_id)
 {
-	jmap_submission_changes_common(ctx, args, method_responses, call_id, FALSE);
+	jmap_submission_changes_common(ctx, args, response_args,
+		method_responses, call_id, FALSE);
 }
 
 void jmap_submission_query_handler(const struct jmap_dispatch_ctx *ctx,
@@ -540,9 +538,10 @@ void jmap_submission_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *response_args ATTR_UNUSED,
 	struct json_tree *tree ATTR_UNUSED,
 	struct json_tree_node *created_ids ATTR_UNUSED,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED, const char *call_id)
 {
-	jmap_submission_changes_common(ctx, args, method_responses, call_id, TRUE);
+	jmap_submission_changes_common(ctx, args, response_args,
+		method_responses, call_id, TRUE);
 }
 
 void jmap_submission_set_handler(const struct jmap_dispatch_ctx *ctx,
@@ -550,7 +549,7 @@ void jmap_submission_set_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *response_args,
 	struct json_tree *tree ATTR_UNUSED,
 	struct json_tree_node *created_ids,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED, const char *call_id)
 {
 	struct json_tree_node *create = jmap_json_member(args, "create");
 	struct json_tree_node *created = json_tree_node_add_object(
@@ -564,20 +563,20 @@ void jmap_submission_set_handler(const struct jmap_dispatch_ctx *ctx,
 	const char *identity_id = jmap_identity_id(ctx->account_id);
 
 	if (create == NULL || !json_tree_node_is_object(create)) {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_INVALID_REQUEST, "Missing create object",
 			call_id);
 		return;
 	}
 	if (ctx->settings->jmap_submission_sink[0] == '\0') {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_AUTHORIZATION_FAIL,
 			"No submission sink configured; relay disabled",
 			call_id);
 		return;
 	}
 	if (json_tree_node_get_child_count(create) > JMAP_MAX_SUBMISSION_OBJECTS) {
-		jmap_method_error_response(method_responses, JMAP_ERROR_LIMIT,
+		jmap_set_method_error(response_args, JMAP_ERROR_LIMIT,
 			"Too many submission objects", call_id);
 		return;
 	}

@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     dovecot-dev \
     lintian \
     python3 \
+    python3-pytest \
     python3-pip \
     shellcheck \
     git \

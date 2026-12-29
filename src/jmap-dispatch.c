@@ -19,15 +19,21 @@
 #include <string.h>
 
 static void jmap_echo_handler(const struct jmap_dispatch_ctx *ctx ATTR_UNUSED,
-			      const struct json_tree_node *args ATTR_UNUSED,
-			      struct json_tree_node *response_args ATTR_UNUSED,
+			      const struct json_tree_node *args,
+			      struct json_tree_node *response_args,
 			      struct json_tree *tree ATTR_UNUSED,
 			      struct json_tree_node *created_ids ATTR_UNUSED,
 			      struct json_tree_node *method_responses ATTR_UNUSED,
 			      const char *call_id ATTR_UNUSED)
 {
-	/* The dispatcher already copied (and result-reference-resolved) the
-	   call arguments into response_args, which is Core/echo's response. */
+	{
+		struct json_tree_node *child;
+		for (child = json_tree_node_get_child(args); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			(void)jmap_json_copy_node(response_args,
+				json_tree_node_get_name(child), child);
+		}
+	}
 }
 
 static const struct jmap_method_handler jmap_handlers[] = {
@@ -278,13 +284,13 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 					json_tree_node_get_name(child), child);
 			}
 		}
-		json_tree_unref(&resolved_tree);
 		(void)json_tree_node_add_string(resp, NULL, call->call_id);
 		{
 			struct json_tree_node *call_created =
 				json_tree_node_add_object(resp, NULL);
-			handler(ctx, args, args, out, call_created, responses,
-				call->call_id);
+			handler(ctx, resolved_root, args, out, call_created,
+				responses, call->call_id);
+			json_tree_unref(&resolved_tree);
 			{
 				struct json_tree_node *child;
 				for (child = json_tree_node_get_child(call_created);

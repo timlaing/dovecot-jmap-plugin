@@ -108,6 +108,32 @@ jobs:
       - name: Shell lint
         run: shellcheck scripts/*.sh
 
+  integration:
+    name: integration (dovecot-2.4)
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Install build and test dependencies
+        run: |
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes \
+            build-essential cmake dovecot-core dovecot-dev python3 python3-pytest
+      - name: Configure and build
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build --parallel
+          DESTDIR=/tmp/jmap-stage cmake --install build
+          cp /tmp/jmap-stage/usr/lib/dovecot/modules/settings/lib25_jmap_settings.so \
+            /usr/lib/dovecot/modules/settings/
+          cp /tmp/jmap-stage/etc/dovecot/conf.d/95-jmap.conf \
+            /etc/dovecot/conf.d/95-jmap.conf
+      - name: Synthetic integration suite
+        run: python3 -m pytest -q tests/integration
+
   security-analysis:
     name: security-analysis
     runs-on: ubuntu-latest
@@ -128,7 +154,7 @@ jobs:
   gate:
     name: CI / gate
     runs-on: ubuntu-latest
-    needs: [build, unit-tests, config-checks, security-analysis]
+    needs: [build, unit-tests, config-checks, integration, security-analysis]
     if: always()
     steps:
       - name: Fail unless all required jobs succeeded
@@ -138,6 +164,7 @@ jobs:
             "build=${{ needs.build.result }}"
             "unit-tests=${{ needs.unit-tests.result }}"
             "config-checks=${{ needs.config-checks.result }}"
+            "integration=${{ needs.integration.result }}"
             "security-analysis=${{ needs.security-analysis.result }}"
           )
           failed=0

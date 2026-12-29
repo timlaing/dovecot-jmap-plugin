@@ -313,7 +313,7 @@ void jmap_search_snippet_get_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *response_args,
 	struct json_tree *tree ATTR_UNUSED,
 	struct json_tree_node *created_ids ATTR_UNUSED,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED, const char *call_id)
 {
 	struct jmap_filter_context fctx;
 	struct jmap_filter_node *filter = NULL;
@@ -327,7 +327,7 @@ void jmap_search_snippet_get_handler(const struct jmap_dispatch_ctx *ctx,
 	if (!jmap_filter_parse(jmap_json_member(args, "filter"),
 			       pool_datastack_create(), &filter, &fctx) ||
 	    filter == NULL) {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_INVALID_REQUEST,
 			fctx.error == NULL ? "Missing SearchSnippet filter" :
 			fctx.error, call_id);
@@ -338,7 +338,7 @@ void jmap_search_snippet_get_handler(const struct jmap_dispatch_ctx *ctx,
 			    &records, &error) < 0 ||
 	    jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
 			      &mailboxes, &error) < 0) {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_SERVER_ERROR,
 			error == NULL ? "Storage unavailable" : error, call_id);
 		return;
