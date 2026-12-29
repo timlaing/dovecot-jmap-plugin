@@ -19,6 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     container: ubuntu:26.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Install build and test dependencies
@@ -26,10 +29,29 @@ jobs:
           set -euo pipefail
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
-            build-essential cmake dovecot-core dovecot-dev \
-            python3 python3-pytest
+            build-essential ca-certificates cmake curl dovecot-core \
+            dovecot-dev git python3 python3-pytest gcovr
       - name: Coverage build, tests and gcov floor
         run: scripts/check-coverage.sh
+      - name: Generate Cobertura XML
+        run: |
+          set -euo pipefail
+          cd build-coverage
+          gcovr --root .. --filter ../src/ --xml-pretty -o ../coverage.xml
+      - name: Import Codecov uploader signing key
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --proto-redir '=https' -fsSL \
+            https://keybase.io/codecovsecops/pgp_keys.asc | gpg --import
+          gpg --with-colons --fingerprint | \
+            grep -q '^fpr:::::::::27034E7FDB850E0BBC2C62FF806BB28AED779869:'
+      - uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f  # v7.0.0
+        with:
+          use_oidc: true
+          files: coverage.xml
+          disable_search: true
+          fail_ci_if_error: true
+          flags: unittests
 
   static-analysis:
     name: GCC static analysis

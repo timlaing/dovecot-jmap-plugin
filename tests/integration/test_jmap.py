@@ -106,7 +106,8 @@ def test_mailbox_and_email_model(env):
     assert email["subject"] == "Synthetic fixture message"
     assert email["blobId"].startswith("bl_")
     assert email["threadId"].startswith("th_")
-    assert "bodyStructure" in email and "bodyValues" in email
+    assert "bodyStructure" in email
+    assert "bodyValues" in email
     assert by_name["INBOX"]["id"] in email["mailboxIds"]
 
     status, body = env.post(

@@ -71,8 +71,12 @@ ID, the `roadmap` label, the milestone and a cycle-free dependency graph
 
 ## Not configured yet
 
-Codecov, SonarQube Cloud and CodeRabbit/Copilot mandatory reviews remain
-unconfigured until owner authorization (R14). Local quality gates now execute
-real gcov coverage (`scripts/check-coverage.sh`), GCC `-fanalyzer`
+Codecov OIDC upload (`codecov/codecov-action`, `use_oidc: true`), SonarQube
+Cloud automatic analysis and CodeRabbit/Copilot automatic review are enabled.
+Local quality gates execute real gcov coverage (`scripts/check-coverage.sh`,
+Cobertura XML via `gcovr`), GCC `-fanalyzer`
 (`scripts/check-static-analysis.sh`) and the synthetic Docker integration
-suite; no external quality integration is presented as active.
+suite. The `main protection` ruleset requests Copilot code review, and
+`.coderabbit.yaml` enables CodeRabbit automatic review (on OSS repositories
+CodeRabbit still requires a manual `@coderabbitai review` trigger for
+author-authored PRs).

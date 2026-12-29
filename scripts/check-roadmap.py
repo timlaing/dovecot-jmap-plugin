@@ -32,15 +32,17 @@ def gh(*args: str) -> str:
     return subprocess.check_output(["gh", *args], text=True)
 
 
-def main() -> int:
-    """Check the live GitHub issue map against ROADMAP."""
+def load_state():
     repo = gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").strip()
     issues = json.loads(gh("api", f"repos/{repo}/issues?state=all&per_page=100"))
     milestones = {
         str(m["number"]): m["title"]
         for m in json.loads(gh("api", f"repos/{repo}/milestones?state=all&per_page=100"))
     }
+    return issues, milestones
 
+
+def collect_roadmap_issues(issues):
     found: dict[str, list[dict]] = {rid: [] for rid in ROADMAP}
     for issue in issues:
         if issue.get("pull_request") is not None:
@@ -48,7 +50,10 @@ def main() -> int:
         title = issue["title"]
         if len(title) >= 3 and title[:3] in ROADMAP and title[3:4] == ":":
             found[title[:3]].append(issue)
+    return found
 
+
+def validate_issues(found, milestones):
     errors: list[str] = []
     for rid, (milestone, _deps) in ROADMAP.items():
         matches = found[rid]
@@ -67,8 +72,10 @@ def main() -> int:
                 f"got {milestones.get(str(issue['milestone']['number']))}"
             )
         print(f"{rid} -> #{issue['number']} ({milestone})")
+    return errors
 
-    # Detect cycles via Kahn's algorithm.
+
+def check_cycles():
     indegree = {rid: len(deps) for rid, (_m, deps) in ROADMAP.items()}
     children: dict[str, list[str]] = {rid: [] for rid in ROADMAP}
     for rid, (_m, deps) in ROADMAP.items():
@@ -83,9 +90,15 @@ def main() -> int:
             indegree[child] -= 1
             if indegree[child] == 0:
                 queue.append(child)
-    if visited != len(ROADMAP):
-        errors.append("dependency graph contains a cycle")
+    return ["dependency graph contains a cycle"] if visited != len(ROADMAP) else []
 
+
+def main() -> int:
+    """Check the live GitHub issue map against ROADMAP."""
+    issues, milestones = load_state()
+    found = collect_roadmap_issues(issues)
+    errors = validate_issues(found, milestones)
+    errors.extend(check_cycles())
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

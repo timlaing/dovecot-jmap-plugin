@@ -1,15 +1,15 @@
 # yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
-# From the v1.0 release gate, independent CodeRabbit and Copilot review
-# evidence is mandatory on the release head (AGENTS.md). Keep auto_review
-# disabled until the owner authorizes the integration; never claim it is active.
+# v1.0 release policy (AGENTS.md): independent CodeRabbit and Copilot review
+# evidence is mandatory on release heads. Copilot review is requested via the
+# `main protection` ruleset; CodeRabbit automatic review is enabled here.
 reviews:
+  profile: assertive
   auto_review:
-    enabled: false
-    auto_incremental_review: false
-    description_keyword: ""
-  auto_approvals:
     enabled: true
-    allow_author_approval: true
-    # Require a reviewed current commit without excluding any risk category.
-    max_merge_risk: critical
+    drafts: false
+    auto_incremental_review: true
+    base_branches:
+      - main
+  auto_approvals:
+    enabled: false
 inheritance: true

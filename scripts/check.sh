@@ -8,9 +8,11 @@ status=0
 
 run_check() {
   local name="$1"
+  local cmd
   shift
-  if ! command -v "$1" >/dev/null 2>&1; then
-    printf 'SKIP %s (%s not installed)\n' "$name" "$1"
+  cmd="$1"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    printf 'SKIP %s (%s not installed)\n' "$name" "$cmd"
     return
   fi
   printf 'RUN  %s\n' "$name"

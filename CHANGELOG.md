@@ -34,6 +34,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   validation, conffile upgrade checks and artifact attestation.
 - Real gcov coverage and GCC static-analysis quality gates, completed user,
   configuration, troubleshooting and migration documentation.
+- Codecov OIDC upload, SonarQube Cloud issue fixes, and enabled CodeRabbit and
+  Copilot automatic review policy.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.
