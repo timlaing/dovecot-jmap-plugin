@@ -37,26 +37,6 @@
 #ifdef JMAP_GCOV_CHILD
 extern void __gcov_reset(void);
 extern void __gcov_dump(void);
-
-/* Each storage child writes counters to a shared, lock-protected prefix so
-   concurrent _exit() children cannot clobber one another's .gcda files. */
-static void gcov_child_dump(void)
-{
-	int fd;
-
-	(void)mkdir("/tmp/jmap-gcov-child", 0700);
-	(void)setenv("GCOV_PREFIX", "/tmp/jmap-gcov-child", 1);
-	(void)setenv("GCOV_PREFIX_STRIP", "0", 1);
-	fd = open("/tmp/jmap-gcov-child.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-	if (fd >= 0) {
-		(void)flock(fd, LOCK_EX);
-		__gcov_dump();
-		(void)flock(fd, LOCK_UN);
-		(void)close(fd);
-	} else {
-		__gcov_dump();
-	}
-}
 #endif
 
 struct jmap_conn {
@@ -92,6 +72,61 @@ static struct {
 
 ARRAY_DEFINE_TYPE(child_account, struct child_account *);
 static ARRAY_TYPE(child_account) child_accounts;
+
+#ifdef JMAP_GCOV_CHILD
+/* LCOV_EXCL_START */
+/* The coverage harness writes the per-run counter prefix to the synthetic
+   state directory because Dovecot sanitizes the worker's environment. */
+static const char *gcov_prefix_from_state_dir(void)
+{
+	const char *dir = worker.mss->state_dir != NULL &&
+		worker.mss->state_dir[0] != '\0' ?
+		worker.mss->state_dir : worker.mss->base_dir;
+	const char *path = t_strconcat(dir, "/jmap-gcov-prefix", NULL);
+	char buf[4096], *end;
+	FILE *fp;
+
+	fp = fopen(path, "r");
+	if (fp == NULL)
+		return NULL;
+	if (fgets(buf, sizeof(buf), fp) == NULL) {
+		(void)fclose(fp);
+		return NULL;
+	}
+	(void)fclose(fp);
+	end = buf + strlen(buf);
+	while (end > buf && (end[-1] == '\n' || end[-1] == '\r'))
+		*--end = '\0';
+	return buf[0] != '\0' ? t_strdup(buf) : NULL;
+}
+
+/* Each storage child writes counters to the run-specific, lock-protected
+   prefix so concurrent _exit() children cannot clobber one another's .gcda
+   files, and separate coverage runs never merge stale counters. */
+static void gcov_child_dump(void)
+{
+	const char *prefix = gcov_prefix_from_state_dir();
+	const char *lock_path;
+	int fd;
+
+	if (prefix == NULL)
+		prefix = t_strdup_printf("/tmp/jmap-gcov-%ld", (long)getpid());
+	(void)mkdir(prefix, 0700);
+	(void)setenv("GCOV_PREFIX", prefix, 1);
+	(void)setenv("GCOV_PREFIX_STRIP", "0", 1);
+	lock_path = t_strconcat(prefix, ".lock", NULL);
+	fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+	if (fd >= 0) {
+		(void)flock(fd, LOCK_EX);
+		__gcov_dump();
+		(void)flock(fd, LOCK_UN);
+		(void)close(fd);
+	} else {
+		__gcov_dump();
+	}
+}
+/* LCOV_EXCL_STOP */
+#endif
 
 static void conn_destroy(struct jmap_conn *conn)
 {
@@ -242,7 +277,9 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 #ifdef JMAP_GCOV_CHILD
 	/* Discard counters inherited from the parent; this child's _exit()
 	   would otherwise bypass libgcov's atexit dump entirely. */
+	/* LCOV_EXCL_START */
 	__gcov_reset();
+	/* LCOV_EXCL_STOP */
 #endif
 	child_close_privileged_fds(conn);
 	{
@@ -265,7 +302,9 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 			NULL);
 		i_info("jmap audit outcome=storage_init_failed status=403");
 #ifdef JMAP_GCOV_CHILD
+		/* LCOV_EXCL_START */
 		gcov_child_dump();
+		/* LCOV_EXCL_STOP */
 #endif
 		_exit(1);
 	}
@@ -291,7 +330,9 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 	if (conn->fd >= 0)
 		(void)close(conn->fd);
 #ifdef JMAP_GCOV_CHILD
+	/* LCOV_EXCL_START */
 	gcov_child_dump();
+	/* LCOV_EXCL_STOP */
 #endif
 	_exit(0);
 }
