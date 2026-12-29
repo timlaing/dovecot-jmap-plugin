@@ -30,7 +30,7 @@ build_package() {
 }
 
 CI_DEB="$(build_package 0.0.0)"
-CALVER_DEB="$(build_package 2026.12.1)"
+CALVER_DEB="$(build_package 2026.12.0)"
 
 # Disposable-container upgrade check: local conffile edits must survive.
 dpkg --install "$CI_DEB" >/dev/null
@@ -38,4 +38,4 @@ printf '# synthetic-conffile-upgrade-marker\n' >> /etc/dovecot/conf.d/95-jmap.co
 dpkg --install "$CALVER_DEB" >/dev/null
 grep -qx '# synthetic-conffile-upgrade-marker' /etc/dovecot/conf.d/95-jmap.conf
 
-printf 'PASS package checks: CI 0.0.0, CalVer 2026.12.1, conffile preservation\n'
+printf 'PASS package checks: CI 0.0.0, CalVer 2026.12.0, conffile preservation\n'

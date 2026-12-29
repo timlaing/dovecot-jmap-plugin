@@ -1,6 +1,6 @@
 # Implementation plan - dovecot-jmap-plugin
 
-Status: **R00-R15 implemented**; release `2026.12.1` ready for publication.
+Status: **R00-R15 implemented**; release `2026.12.0`.
 Mirrored at `docs/development/implementation-plan.md` for the published docs;
 Section 11 records execution decisions and corrections to carry into the
 corresponding roadmap PRs.

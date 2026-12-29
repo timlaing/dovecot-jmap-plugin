@@ -6,7 +6,7 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 
 ## [Unreleased]
 
-## [2026.12.1] - 2026-12-29
+## [2026.12.0] - 2026-12-29
 
 ### Added
 
