@@ -71,7 +71,8 @@ ID, the `roadmap` label, the milestone and a cycle-free dependency graph
 
 ## Not configured yet
 
-Codecov, SonarQube Cloud, CodeRabbit/Copilot reviews and optional
-path-based labelling remain skeletons or unconfigured until owner
-authorization (R14). No check above is marked working before it passes on
-GitHub.
+Codecov, SonarQube Cloud and CodeRabbit/Copilot mandatory reviews remain
+unconfigured until owner authorization (R14). Local quality gates now execute
+real gcov coverage (`scripts/check-coverage.sh`), GCC `-fanalyzer`
+(`scripts/check-static-analysis.sh`) and the synthetic Docker integration
+suite; no external quality integration is presented as active.

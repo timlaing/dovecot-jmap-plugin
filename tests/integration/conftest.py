@@ -17,6 +17,7 @@ import urllib.request
 import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+BUILD_DIR = os.environ.get("JMAP_BUILD_DIR", os.path.join(ROOT, "build"))
 
 PASSDB = "alice:{PLAIN}alice-pass\nbob:{PLAIN}bob-pass\n"
 USERDB = "alice:x:1000:1000::{mail_root}/alice\nbob:x:1001:1001::{mail_root}/bob\n"
@@ -165,7 +166,7 @@ class JmapEnv:
 
     def _start(self):
         self.sink = subprocess.Popen(
-            [os.path.join(ROOT, "build", "smtp-sink"), "2525", self.capture],
+            [os.path.join(BUILD_DIR, "smtp-sink"), "2525", self.capture],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -178,13 +179,13 @@ class JmapEnv:
         os.chmod(self.run, 0o777)
         os.chmod(os.path.join(self.run, "jmap-uploads"), 0o777)
         self.worker = subprocess.Popen(
-            [os.path.join(ROOT, "build", "dovecot-jmap-http"), "-c", self.conf],
+            [os.path.join(BUILD_DIR, "dovecot-jmap-http"), "-c", self.conf],
             stdout=open(os.path.join(self.root, "worker.log"), "w"),
             stderr=subprocess.STDOUT,
         )
         assert wait_port(18090), "JMAP worker did not start"
         self.disabled_worker = subprocess.Popen(
-            [os.path.join(ROOT, "build", "dovecot-jmap-http"), "-c", self.disabled_conf],
+            [os.path.join(BUILD_DIR, "dovecot-jmap-http"), "-c", self.disabled_conf],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

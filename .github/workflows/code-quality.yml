@@ -1,19 +1,48 @@
 name: Code quality
 
-# Fail closed until SonarQube Cloud and Codecov are authorised for this
-# repository. Never present an unconfigured quality scan as passing.
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: code-quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  unavailable:
-    name: quality integrations not yet authorised
+  coverage:
+    name: gcov coverage (dovecot-2.4)
     runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 15
     steps:
-      - name: Fail closed
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Install build and test dependencies
         run: |
-          echo "SonarQube Cloud and Codecov are not yet configured for this repository." >&2
-          exit 1
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes \
+            build-essential cmake dovecot-core dovecot-dev \
+            python3 python3-pytest
+      - name: Coverage build, tests and gcov floor
+        run: scripts/check-coverage.sh
+
+  static-analysis:
+    name: GCC static analysis
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Install Dovecot headers and GCC
+        run: |
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes \
+            build-essential dovecot-dev
+      - name: GCC -fanalyzer
+        run: scripts/check-static-analysis.sh

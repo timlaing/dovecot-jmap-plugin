@@ -1,4 +1,7 @@
 # yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+# From the v1.0 release gate, independent CodeRabbit and Copilot review
+# evidence is mandatory on the release head (AGENTS.md). Keep auto_review
+# disabled until the owner authorizes the integration; never claim it is active.
 reviews:
   auto_review:
     enabled: false
