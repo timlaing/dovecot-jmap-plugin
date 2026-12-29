@@ -14,9 +14,11 @@ and are published only with owner authorization.
    that edits to `/etc/dovecot/conf.d/95-jmap.conf` survive an upgrade.
 4. Run `.github/workflows/release.yml` via `workflow_dispatch` with a CalVer
    `version` (`YYYY.MM.N`, validated by the workflow) and `publish: false`.
-   It builds and lints the `.deb`, attests the artifact, creates/updates a
-   draft release and verifies it remains a draft.
-5. Verify artifact contents, attestation and release notes (dry run).
+   It builds and lints native `.deb` packages for `amd64` and `arm64` in a
+   matrix, attests each artifact with build provenance, and creates/updates a
+   single draft release containing both packages while verifying it remains a
+   draft.
+5. Verify both artifact architectures, attestations and release notes (dry run).
 6. Only with explicit owner authorization, publish via `publish: true` (or
    `gh release edit`) and mark latest; never publish a draft automatically.
 7. Merge the changelog PR with a Release Drafter label.
