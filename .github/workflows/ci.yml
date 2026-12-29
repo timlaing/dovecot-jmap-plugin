@@ -15,15 +15,24 @@ concurrency:
 
 jobs:
   build:
-    name: build (dovecot-2.4)
-    runs-on: ubuntu-latest
+    name: build (dovecot-2.4, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     container: ubuntu:26.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Install build dependencies
         run: |
           set -euo pipefail
+          test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
             build-essential cmake dovecot-core dovecot-dev lintian
@@ -68,10 +77,18 @@ jobs:
         run: scripts/smoke-worker.sh
 
   unit-tests:
-    name: unit-tests (dovecot-2.4)
-    runs-on: ubuntu-latest
+    name: unit-tests (dovecot-2.4, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     container: ubuntu:26.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Install build dependencies
@@ -111,10 +128,18 @@ jobs:
         run: shellcheck scripts/*.sh
 
   integration:
-    name: integration (dovecot-2.4)
-    runs-on: ubuntu-latest
+    name: integration (dovecot-2.4, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     container: ubuntu:26.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Install build and test dependencies
