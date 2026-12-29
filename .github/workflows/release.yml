@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
-            build-essential cmake dovecot-core dovecot-dev lintian
+            build-essential cmake dovecot-core dovecot-dev lintian python3
       - name: Validate CalVer version
         env:
           VERSION: ${{ inputs.version }}
@@ -62,29 +62,99 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          set -euo pipefail
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release upload "$VERSION" dist/*.deb --clobber
-          else
-            gh release create "$VERSION" dist/*.deb \
-              --draft --title "dovecot-jmap-plugin $VERSION" --generate-notes
-          fi
+          python3 - <<'PY'
+          import glob, json, os, urllib.error, urllib.request
+
+          token = os.environ["GH_TOKEN"]
+          api = os.environ["GITHUB_API_URL"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ["VERSION"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def req(url, method="GET", data=None, content_type="application/json"):
+              hdrs = dict(headers, **{"Content-Type": content_type})
+              request = urllib.request.Request(url, data=data, headers=hdrs,
+                                               method=method)
+              with urllib.request.urlopen(request, timeout=30) as resp:
+                  return resp.read()
+
+          releases_url = f"{api}/repos/{repo}/releases"
+          existing = [r for r in json.loads(req(releases_url))
+                      if r.get("tag_name") == version]
+          if existing:
+              rel = existing[0]
+          else:
+              body = json.dumps({
+                  "tag_name": version,
+                  "name": f"dovecot-jmap-plugin {version}",
+                  "draft": True,
+                  "generate_release_notes": True,
+              }).encode()
+              rel = json.loads(req(releases_url, "POST", body))
+
+          for asset in rel.get("assets", []):
+              req(f"{api}/repos/{repo}/releases/assets/{asset['id']}", "DELETE")
+          upload = rel["upload_url"].split("{")[0]
+          for deb in sorted(glob.glob("dist/*.deb")):
+              with open(deb, "rb") as src:
+                  req(f"{upload}?name={os.path.basename(deb)}", "POST",
+                      src.read(), "application/vnd.debian.binary-package")
+          print(f"Prepared draft release {version} (id={rel['id']})")
+          PY
       - name: Verify draft status (no publication without owner authorization)
         if: ${{ !inputs.publish }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          set -euo pipefail
-          is_draft="$(gh release view "$VERSION" --json isDraft --jq '.isDraft')"
-          if [[ "$is_draft" != "true" ]]; then
-            echo "release is not a draft; refusing to continue" >&2
-            exit 1
-          fi
-          echo "Verified draft release $VERSION with attested .deb artifact"
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          request = urllib.request.Request(
+              f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+              "/releases",
+              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                       "Accept": "application/vnd.github+json",
+                       "X-GitHub-Api-Version": "2022-11-28"})
+          with urllib.request.urlopen(request, timeout=30) as resp:
+              releases = json.loads(resp.read())
+          matches = [r for r in releases
+                     if r.get("tag_name") == os.environ["VERSION"]]
+          if not matches or not all(r.get("draft") for r in matches):
+              raise SystemExit("release is not a draft; refusing to continue")
+          print(f"Verified draft release {os.environ['VERSION']} with attested .deb")
+          PY
       - name: Publish release (owner authorization)
         if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
-        run: gh release edit "$VERSION" --draft=false --latest
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          api = os.environ["GITHUB_API_URL"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ["VERSION"]
+          headers = {
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+          }
+          with urllib.request.urlopen(urllib.request.Request(
+                  f"{api}/repos/{repo}/releases",
+                  headers=headers), timeout=30) as resp:
+              releases = json.loads(resp.read())
+          rel = next(r for r in releases if r.get("tag_name") == version)
+          body = json.dumps({"draft": False, "make_latest": "true"}).encode()
+          with urllib.request.urlopen(urllib.request.Request(
+                  f"{api}/repos/{repo}/releases/{rel['id']}",
+                  data=body, headers=headers, method="PATCH"), timeout=30):
+              pass
+          print(f"Published release {version}")
+          PY
