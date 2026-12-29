@@ -23,6 +23,13 @@ static const char *jmap_route_path(const char *target)
 	return query == NULL ? target : t_strndup(target, (size_t)(query - target));
 }
 
+static void jmap_route_audit(struct jmap_request_context *ctx,
+			     unsigned int status, const char *route)
+{
+	jmap_audit(ctx->settings, ctx->request_id, ctx->req->method,
+		   route, status < 400 ? "ok" : "error", status, 0);
+}
+
 static void jmap_send_json(struct ostream *output, unsigned int status,
 			   const char *reason, struct json_tree *tree)
 {
@@ -55,6 +62,7 @@ static void jmap_handle_eventsource(struct jmap_request_context *ctx,
 	jmap_http_write_response(ctx->output, 200, "OK",
 		"text/event-stream; charset=utf-8", str_c(body), str_len(body),
 		str_c(headers));
+	jmap_route_audit(ctx, 200, "eventsource");
 }
 
 void jmap_worker_handle(struct jmap_request_context *ctx)
@@ -81,6 +89,7 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 		str_printfa(headers, "Location: %s\r\n", session_path);
 		jmap_http_write_response(ctx->output, 302, "Found",
 			"text/plain; charset=utf-8", "", 0, str_c(headers));
+		jmap_route_audit(ctx, 302, "well-known");
 	} else if (strcmp(ctx->req->method, "GET") == 0 &&
 		   strcmp(path, session_path) == 0) {
 		struct json_tree *tree = jmap_session_build(ctx->settings,
@@ -90,6 +99,7 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 				"Unable to build session object", NULL);
 			return;
 		}
+		jmap_route_audit(ctx, 200, "session");
 		jmap_send_json(ctx->output, 200, "OK", tree);
 		json_tree_unref(&tree);
 	} else if (strcmp(ctx->req->method, "GET") == 0 &&
@@ -116,12 +126,14 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 				"Unable to build response", NULL);
 			return;
 		}
+		jmap_route_audit(ctx, status, "api");
 		jmap_send_json(ctx->output, status,
 			status == 200 ? "OK" : "Invalid Request", response);
 		json_tree_unref(&response);
 	} else {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
 			"No JMAP endpoint at this path", NULL);
+		jmap_route_audit(ctx, 404, "unknown");
 	}
 }
 

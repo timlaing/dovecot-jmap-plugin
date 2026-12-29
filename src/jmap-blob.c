@@ -357,6 +357,8 @@ void jmap_download_handle(struct jmap_request_context *ctx,
 		accept == NULL ? "application/octet-stream" :
 			"application/octet-stream; charset=utf-8",
 		data == NULL ? "" : data, size, str_c(headers));
+	jmap_audit(ctx->settings, ctx->request_id, ctx->req->method,
+		   "download", "ok", 200, 0);
 }
 
 void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
@@ -430,6 +432,8 @@ void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
 		jmap_http_write_response(ctx->output, 201, "Created",
 			"application/json; charset=utf-8", text, strlen(text),
 			NULL);
+		jmap_audit(ctx->settings, ctx->request_id, ctx->req->method,
+			   "upload", "ok", 201, 0);
 	}
 	json_tree_unref(&tree);
 }

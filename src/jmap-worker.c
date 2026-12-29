@@ -6,6 +6,7 @@
 
 #include "lib.h"
 #include "array.h"
+#include "guid.h"
 #include "auth-client.h"
 #include "child-wait.h"
 #include "ioloop.h"
@@ -38,6 +39,9 @@ struct jmap_conn {
 	struct ostream *output;
 	struct io *io;
 	struct timeout *timeout;
+	struct timeout *deadline;
+	const char *request_id;
+	char *account_id;
 	string_t *buf;
 	struct jmap_http_request req;
 	bool req_ready;
@@ -50,13 +54,15 @@ static struct {
 	const struct master_service_settings *mss;
 	struct auth_client *auth;
 	struct mail_storage_service_ctx *storage_ctx;
-	struct child_wait *child_wait;
 	int listen_fd;
 	struct io *listen_io;
 	struct jmap_conn *conns;
 	unsigned int conn_count;
 	unsigned int child_count;
 } worker;
+
+ARRAY_DEFINE_TYPE(child_account, struct child_account *);
+static ARRAY_TYPE(child_account) child_accounts;
 
 static void conn_destroy(struct jmap_conn *conn)
 {
@@ -73,6 +79,8 @@ static void conn_destroy(struct jmap_conn *conn)
 		auth_client_request_abort(&conn->auth_req, "connection closed");
 	if (conn->timeout != NULL)
 		timeout_remove(&conn->timeout);
+	if (conn->deadline != NULL)
+		timeout_remove(&conn->deadline);
 	if (conn->io != NULL)
 		io_remove(&conn->io);
 	if (conn->output != NULL)
@@ -114,14 +122,34 @@ static void conn_send_problem(struct jmap_conn *conn, unsigned int status,
 {
 	jmap_http_write_problem(conn->output, status, type, title, detail,
 				extra_headers);
-	jmap_audit(worker.settings, "-", conn->req.method == NULL ? "-" :
+	jmap_audit(worker.settings, conn->request_id == NULL ? "-" :
+		   conn->request_id, conn->req.method == NULL ? "-" :
 		   conn->req.method, "http", "error", status, 0);
 }
 
+struct child_account {
+	char *account_id;
+};
+
 static void child_reaped(const struct child_wait_status *status,
-			 void *context ATTR_UNUSED)
+			 struct child_account *context)
 {
+	struct child_account *ca = context;
+	struct child_account *const *arr;
+	unsigned int i, count;
+
 	worker.child_count--;
+	if (ca != NULL) {
+		arr = array_get(&child_accounts, &count);
+		for (i = 0; i < count; i++) {
+			if (arr[i] == ca) {
+				array_delete(&child_accounts, i, 1);
+				break;
+			}
+		}
+		i_free(ca->account_id);
+		i_free(ca);
+	}
 	if (WIFEXITED(status->status) && WEXITSTATUS(status->status) == 0)
 		return;
 	i_warning("jmap storage child pid=%s exited with status=%d",
@@ -159,6 +187,7 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 	struct mail_user *mail_user = NULL;
 	const char *error = NULL;
 	pid_t pid;
+	struct child_account *ca;
 
 	pid = fork();
 	if (pid < 0) {
@@ -169,7 +198,10 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 	}
 	if (pid > 0) {
 		worker.child_count++;
-		child_wait_add_pid(worker.child_wait, pid);
+		ca = i_new(struct child_account, 1);
+		ca->account_id = i_strdup(identity->username);
+		array_append(&child_accounts, &ca, 1);
+		child_wait_new_with_pid(pid, child_reaped, ca);
 		conn_destroy(conn);
 		return;
 	}
@@ -208,7 +240,8 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 		ctx.identity = identity;
 		ctx.mail_user = mail_user;
 		ctx.output = conn->output;
-		ctx.request_id = "-";
+		ctx.request_id = conn->request_id == NULL ? "-" :
+			conn->request_id;
 		ctx.state_dir = worker.mss->state_dir != NULL &&
 			worker.mss->state_dir[0] != '\0' ?
 			worker.mss->state_dir : worker.mss->base_dir;
@@ -247,6 +280,28 @@ static void auth_callback(struct auth_client_request *request ATTR_UNUSED,
 			"WWW-Authenticate: Basic realm=\"JMAP\"\r\n");
 		conn_destroy(conn);
 		return;
+	}
+	{
+		struct child_account *const *arr;
+		unsigned int i, count, account_load = 0, cap;
+
+		arr = array_get(&child_accounts, &count);
+		for (i = 0; i < count; i++) {
+			if (strcmp(arr[i]->account_id, identity.username) == 0)
+				account_load++;
+		}
+		cap = worker.settings->jmap_max_concurrent_requests / 2;
+		if (cap == 0)
+			cap = 1;
+		if (account_load >= cap) {
+			conn_send_problem(conn, 429,
+				"urn:ietf:params:jmap:error:concurrency",
+				"Concurrency Limit",
+				"Too many concurrent requests for this account",
+				NULL);
+			conn_destroy(conn);
+			return;
+		}
 	}
 	conn_fork_and_handle(conn, &identity);
 }
@@ -326,6 +381,10 @@ static void conn_input(struct jmap_conn *conn)
 			conn_destroy(conn);
 		} else if (result == JMAP_HTTP_OK) {
 			i_stream_skip(conn->input, total);
+			guid_128_t req_guid;
+			guid_128_generate(req_guid);
+			conn->request_id = p_strdup(conn->pool,
+				guid_128_to_string(req_guid));
 			conn_persist_request(conn);
 			conn->req_ready = TRUE;
 			io_remove(&conn->io);
@@ -347,6 +406,14 @@ static void conn_input(struct jmap_conn *conn)
 			}
 		}
 	} T_END;
+}
+
+static void conn_deadline_cb(struct jmap_conn *conn)
+{
+	conn_send_problem(conn, 408,
+		"urn:ietf:params:jmap:error:timeout",
+		"Request Timeout", "Request exceeded total time limit", NULL);
+	conn_destroy(conn);
 }
 
 static void conn_timeout_cb(struct jmap_conn *conn)
@@ -391,8 +458,15 @@ static void accept_connections(void *context ATTR_UNUSED)
 		conn->fd = -1; /* owned by io_stream_create_fd_autoclose() */
 		io_stream_create_fd_autoclose(&fd, 8192, 16384,
 					      &conn->input, &conn->output);
-		conn->timeout = timeout_add(worker.settings->jmap_io_timeout_msecs,
-					    conn_timeout_cb, conn);
+		conn->deadline = timeout_add(
+			worker.settings->jmap_io_timeout_msecs,
+			conn_deadline_cb, conn);
+		{
+			unsigned int idle = worker.settings->jmap_io_timeout_msecs / 3;
+			if (idle < 1000)
+				idle = 1000;
+			conn->timeout = timeout_add(idle, conn_timeout_cb, conn);
+		}
 		conn->io = io_add(client_fd, IO_READ, conn_input, conn);
 		conn->next = worker.conns;
 		worker.conns = conn;
@@ -459,8 +533,8 @@ int main(int argc, char **argv)
 	worker.mss = master_service_get_service_settings(worker.service);
 	settings_init();
 
+	i_array_init(&child_accounts, 16);
 	child_wait_init();
-	worker.child_wait = child_wait_new(child_reaped, NULL);
 
 	auth_socket = get_auth_socket_path();
 	worker.auth = auth_client_init(auth_socket, getpid(), FALSE);
@@ -468,6 +542,14 @@ int main(int argc, char **argv)
 		worker.settings->jmap_io_timeout_msecs);
 	auth_client_connect(worker.auth);
 
+	{
+		const char *listen = worker.settings->jmap_listen;
+		bool loopback = strcmp(listen, "127.0.0.1") == 0 ||
+			strcmp(listen, "::1") == 0;
+		if (!loopback && !worker.settings->jmap_allow_plain_auth)
+			i_fatal("plain HTTP Basic credentials require a loopback "
+				"listener or explicit jmap_allow_plain_auth behind TLS");
+	}
 	worker.storage_ctx = mail_storage_service_init(worker.service,
 		MAIL_STORAGE_SERVICE_FLAG_USERDB_LOOKUP);
 
