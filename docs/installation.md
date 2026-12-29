@@ -1,10 +1,9 @@
 # Installation
 
-!!! warning "Pre-release"
-Installing this package does not enable JMAP. JMAP is disabled by default
-(`jmap_enabled = no`); the worker has been verified only against synthetic
-fixtures in disposable containers. Do not deploy a development build onto a
-real mail server.
+!!! note "Disabled by default"
+Installing this package does not enable JMAP. Review TLS, authentication and
+listener settings in `/etc/dovecot/conf.d/95-jmap.conf` before setting
+`jmap_enabled = yes`.
 
 ## Prerequisites
 

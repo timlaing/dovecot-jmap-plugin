@@ -6,11 +6,10 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-29
+
 ### Added
 
-- Initial repository scaffold: GitHub settings, pinned-action workflows,
-  MkDocs documentation site, AI-agent rules, CMake build, Dovecot 2.4 module
-  skeleton, CTest ABI test, and Debian packaging.
 - Dovecot 2.4 settings module (`lib25_jmap_settings.so`) with fail-closed defaults.
 - HTTP worker (`dovecot-jmap-http`) authenticating via Dovecot auth/userdb with
   per-request privilege drop and bounded HTTP framing.
@@ -39,6 +38,5 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 - Raised line coverage above 90% with expanded C and synthetic integration
   tests, fixed SIGPIPE and JSON response-array bugs found by those tests, and
   enforced a 90% coverage floor.
-
-No release exists yet. Release entries are prepared by Release Drafter and
-published only after owner authorization.
+- Built and attested amd64 and arm64 Debian packages and refreshed the MkDocs
+  documentation site.

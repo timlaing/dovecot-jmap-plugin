@@ -15,7 +15,7 @@ Read this before working in this repository.
 
 - One issue per branch and PR (`roadmap/rNN-short-name`) from current `main`.
 - No direct commits to `main` after bootstrap. The single root-commit exception
-  is recorded in [docs/development/bootstrap-record.md](docs/development/bootstrap-record.md).
+  is recorded in the local `.opencode/bootstrap-record.md`.
 - Use a separate worktree for concurrent tasks; never edit the same shared file
   from two concurrent branches.
 - Keep scope to the linked issue. Dovecot 2.4 APIs and existing dependencies

@@ -1,6 +1,6 @@
 # Implementation plan - dovecot-jmap-plugin
 
-Status: **R00-R15 implemented**; draft `2026.12.1` prepared, unpublished.
+Status: **R00-R15 implemented**; release `2026.12.1` ready for publication.
 Mirrored at `docs/development/implementation-plan.md` for the published docs;
 Section 11 records execution decisions and corrections to carry into the
 corresponding roadmap PRs.
@@ -131,7 +131,7 @@ Capabilities advertised once implemented (each gated by its roadmap ID):
 
 | Milestone | Version line | Goal                                                  | Issues  |
 | --------- | ------------ | ----------------------------------------------------- | ------- |
-| `0.1`     | pre-release  | Scaffold, settings, HTTP auth, core engine, session   | R00-R04 |
+| `0.1`     | 0.1          | Settings, HTTP auth, core engine, session             | R00-R04 |
 | `0.2`     | 0.2.x        | Read/write mail model and submission                  | R05-R09 |
 | `0.3`     | 0.3.x        | Search/filter, hardening, synthetic integration suite | R10-R12 |
 | `1.0`     | YYYY.MM.N    | Packaging, quality gates, v1.0 release gate           | R13-R15 |
@@ -203,7 +203,7 @@ scripts/check.sh
   - Package contains `lib25_jmap_plugin.so` and `95-jmap.conf`; `lintian`
     reports no errors.
 - **PR/merge**: Direct-main root-commit exception recorded in
-  [bootstrap-record.md](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/docs/development/bootstrap-record.md); no normal PR.
+  `.opencode/bootstrap-record.md`; no normal PR.
 
 ### R01 - Dovecot 2.4 settings framework
 
@@ -533,7 +533,7 @@ scripts/check.sh
      release notes and quality gate.
   4. Obtain explicit owner authorization, then publish the draft and mark
      latest; update `docs/roadmap.md` and
-     [bootstrap-record.md](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/docs/development/bootstrap-record.md) with the verified evidence.
+     `.opencode/bootstrap-record.md` with the verified evidence.
 - **Acceptance criteria**:
   - Roadmap check script passes; all required checks green on the release
     commit; independent review evidence recorded.
@@ -564,7 +564,7 @@ The script creates:
 `scripts/check-roadmap.py` verifies exactly one open/closed issue per ID, the
 `roadmap` label, the expected milestone, and a cycle-free dependency graph.
 The verified issue map is recorded in
-[bootstrap-record.md](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/docs/development/bootstrap-record.md).
+`.opencode/bootstrap-record.md`.
 
 ### 7.2 Per-item PR lifecycle
 
@@ -601,7 +601,7 @@ git switch -c roadmap/rNN-short-name`.
 
 ### 7.3 Ruleset and merge guarantees
 
-The `main protection` ruleset (see bootstrap record for the live ID) enforces:
+The `main protection` ruleset (see local bootstrap record for the live ID) enforces:
 PR required, `CI / gate` required with strict up-to-date policy, required
 review-thread resolution, no force push, no deletion, 0 bypass actors. Combined
 with repository settings (squash-only + auto-merge, delete merged branches,
@@ -652,7 +652,7 @@ Dovecot server or real mailbox is planned and executed separately by the owner.
 | Every PR              | `docs/` pages affected by behaviour; `CHANGELOG.md` `[Unreleased]` for user-facing or packaging changes |
 | New setting           | `docs/configuration.md` and `jmap.conf`                                                                 |
 | New capability/method | `docs/usage.md`, `docs/development/architecture.md`                                                     |
-| New workflow/check    | `docs/development/testing.md`, `docs/development/bootstrap-record.md`                                   |
+| New workflow/check    | `docs/development/testing.md`, `.opencode/bootstrap-record.md`                                          |
 | Release               | `CHANGELOG.md` heading, CalVer tag, draft release notes, `docs/roadmap.md`                              |
 
 `mkdocs.yml` is `strict: true`; broken links or missing nav entries fail CI.
@@ -837,7 +837,7 @@ and again in the final assembled gate.
 | R12 | #31                        | `98d334a`               | pytest Docker integration suite in `CI / gate`                   |
 | R13 | #32                        | `cb2e783`               | CI + CalVer packages, conffile upgrade check, release dry run    |
 | R14 | #33                        | `ea3a6ad`               | gcov coverage floor, GCC analyzer, strict MkDocs docs            |
-| R15 | gate                       | pending                 | `scripts/check-release-gate.py`, draft-only release verification |
+| R15 | #34, #36-#39               | 9c0df88 and later       | `scripts/check-release-gate.py`, attested amd64/arm64 release    |
 
 Docker evidence commands for the assembled head:
 `scripts/check.sh`, `scripts/check-static-analysis.sh`, `scripts/check-package.sh`,
