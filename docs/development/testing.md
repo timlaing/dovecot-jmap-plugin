@@ -25,6 +25,13 @@ docker compose -f dev/compose.yml run --rm dev bash -lc '
 `scripts/check.sh` reports an explicit `SKIP` for tooling unavailable locally;
 CI installs all required tooling and does not skip those checks.
 
+Quality integrations enabled after v1.0: `scripts/check-coverage.sh` generates
+Cobertura XML with `gcovr` and enforces a real line-coverage floor; the `Code
+quality` workflow uploads that XML to Codecov with OIDC
+(`codecov/codecov-action`, `use_oidc: true`). SonarQube Cloud analyses
+`src/` on push/PR using `sonar-project.properties`, and automatic
+CodeRabbit/Copilot reviews run on pull requests.
+
 The integration suite starts a disposable Dovecot instance, the built worker
 and the container-only mock SMTP sink against synthetic users, Maildir fixtures
 and passdb/userdb files under a temporary directory. It exercises session

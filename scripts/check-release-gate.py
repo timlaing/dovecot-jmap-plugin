@@ -19,14 +19,15 @@ def run(cmd, check=True):
     return result
 
 
-def main():
-    errors = []
-
+def check_roadmap():
     roadmap = run(["python3", "scripts/check-roadmap.py"])
     print(roadmap.stdout.strip())
 
+
+def check_issues():
     issues = json.loads(run(["gh", "api", f"repos/{REPO}/issues?state=all&per_page=100"]).stdout)
     by_number = {issue["number"]: issue for issue in issues}
+    errors = []
     for number in range(1, 17):
         issue = by_number.get(number)
         if issue is None:
@@ -38,32 +39,43 @@ def main():
         if "roadmap" not in labels:
             errors.append(f"issue #{number} missing roadmap label")
     print("issues: verified R00-R15 (#1-#16)")
+    return errors
 
-    changelog = (ROOT / "CHANGELOG.md").read_text()
-    if "## [Unreleased]" not in changelog:
-        errors.append("CHANGELOG.md missing [Unreleased] section")
-    else:
-        print("changelog: [Unreleased] section present")
 
+def check_changelog():
+    if "## [Unreleased]" not in (ROOT / "CHANGELOG.md").read_text():
+        return ["CHANGELOG.md missing [Unreleased] section"]
+    print("changelog: [Unreleased] section present")
+    return []
+
+
+def check_ci():
+    runs = json.loads(
+        run(
+            [
+                "gh",
+                "run",
+                "list",
+                "--workflow=CI",
+                "--branch=main",
+                "--limit=1",
+                "--json=conclusion,headSha,status",
+            ]
+        ).stdout
+    )
+    if not runs or runs[0].get("conclusion") != "success":
+        return ["latest main CI workflow is not green"]
+    print(f"CI: green on {runs[0]['headSha'][:12]}")
+    return []
+
+
+def main():
+    errors = []
+    check_roadmap()
+    errors.extend(check_issues())
+    errors.extend(check_changelog())
     if "--require-ci" in sys.argv:
-        runs = json.loads(
-            run(
-                [
-                    "gh",
-                    "run",
-                    "list",
-                    "--workflow=CI",
-                    "--branch=main",
-                    "--limit=1",
-                    "--json=conclusion,headSha,status",
-                ]
-            ).stdout
-        )
-        if not runs or runs[0].get("conclusion") != "success":
-            errors.append("latest main CI workflow is not green")
-        else:
-            print(f"CI: green on {runs[0]['headSha'][:12]}")
-
+        errors.extend(check_ci())
     if errors:
         for error in errors:
             print(f"FAIL {error}", file=sys.stderr)

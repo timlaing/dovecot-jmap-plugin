@@ -4,6 +4,7 @@ ignore: |
   .opencode/
   .venv/
   build/
+  build-*/
   dist/
   site/
 
