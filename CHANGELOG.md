@@ -32,6 +32,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   loopback/plain-auth enforcement and GCC static analysis in CI.
 - Synthetic Docker pytest integration suite in `CI / gate`, CalVer release
   validation, conffile upgrade checks and artifact attestation.
+- Real gcov coverage and GCC static-analysis quality gates, completed user,
+  configuration, troubleshooting and migration documentation.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.
