@@ -53,6 +53,8 @@ jobs:
           set -euo pipefail
           dpkg --install dist/*.deb
           scripts/check-doveconf.sh
+      - name: Validate CI and CalVer packages and conffile preservation
+        run: scripts/check-package.sh
       - name: Synthetic HTTP smoke suite
         env:
           JMAP_CORE_CHECKS: "1"

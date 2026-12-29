@@ -30,6 +30,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   `SearchSnippet/get`, and capability advertisement after the conformance gate.
 - Hardened HTTP deadlines, per-account concurrency caps, structured audit logs,
   loopback/plain-auth enforcement and GCC static analysis in CI.
+- Synthetic Docker pytest integration suite in `CI / gate`, CalVer release
+  validation, conffile upgrade checks and artifact attestation.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.

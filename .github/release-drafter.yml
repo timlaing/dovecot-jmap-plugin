@@ -1,7 +1,8 @@
 name-template: "dovecot-jmap-plugin $RESOLVED_VERSION"
 tag-template: "$RESOLVED_VERSION"
-# Release Drafter v8 category schema. Releases use CalVer YYYY.MM.N;
-# semver-increment is a placeholder until R13 wires CalVer into release.yml.
+# Release Drafter v8 category schema. Published versions use CalVer YYYY.MM.N
+# validated by .github/workflows/release.yml; semver-increment only selects
+# draft category ordering and never publishes a release.
 categories:
   - title: "Breaking changes"
     semver-increment: major
