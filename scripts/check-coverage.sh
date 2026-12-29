@@ -19,24 +19,34 @@ cp /tmp/jmap-cov-stage/usr/lib/dovecot/modules/settings/lib25_jmap_settings.so \
   /usr/lib/dovecot/modules/settings/
 cp /tmp/jmap-cov-stage/etc/dovecot/conf.d/95-jmap.conf \
   /etc/dovecot/conf.d/95-jmap.conf
+# Isolate storage-child counter dumps per run so interrupted or concurrent
+# runs cannot merge stale gcda files into this build.
+GCOV_CHILD_DIR="$(mktemp -d /tmp/jmap-gcov-XXXXXX)"
+# Storage children dump counters after dropping privileges to the synthetic
+# user, so the per-run prefix directory must be writable by that user.
+chmod 0777 "$GCOV_CHILD_DIR"
+GCOV_FLAT=""
+cleanup() {
+  rm -rf "${GCOV_FLAT:-}" "$GCOV_CHILD_DIR" "${GCOV_CHILD_DIR}.lock"
+}
+trap cleanup EXIT
+
 if python3 -m pytest --version >/dev/null 2>&1; then
-  JMAP_BUILD_DIR="$COV_BUILD" python3 -m pytest -q tests/integration
+  JMAP_GCOV_PREFIX="$GCOV_CHILD_DIR" JMAP_BUILD_DIR="$COV_BUILD" \
+    python3 -m pytest -q tests/integration
 fi
 
 # Merge serialized storage-child counter dumps into the main build gcda files.
-if [[ -d /tmp/jmap-gcov-child ]]; then
-  GCOV_FLAT="$(mktemp -d /tmp/jmap-gcov-flat-XXXXXX)"
-  while IFS= read -r -d '' child_gcda; do
-    base="$(basename "$child_gcda")"
-    if [[ -f "$COV_BUILD/CMakeFiles/jmap-core.dir/src/$base" ]]; then
-      cp "$child_gcda" "$GCOV_FLAT/$base"
-    fi
-  done < <(find /tmp/jmap-gcov-child -name '*.gcda' -print0)
-  if [[ -n "$(ls -A "$GCOV_FLAT")" ]]; then
-    gcov-tool merge -o "$COV_BUILD/CMakeFiles/jmap-core.dir/src" \
-      "$GCOV_FLAT" "$COV_BUILD/CMakeFiles/jmap-core.dir/src"
+GCOV_FLAT="$(mktemp -d /tmp/jmap-gcov-flat-XXXXXX)"
+while IFS= read -r -d '' child_gcda; do
+  base="$(basename "$child_gcda")"
+  if [[ -f "$COV_BUILD/CMakeFiles/jmap-core.dir/src/$base" ]]; then
+    cp "$child_gcda" "$GCOV_FLAT/$base"
   fi
-  rm -rf "$GCOV_FLAT" /tmp/jmap-gcov-child
+done < <(find "$GCOV_CHILD_DIR" -name '*.gcda' -print0)
+if [[ -n "$(ls -A "$GCOV_FLAT")" ]]; then
+  gcov-tool merge -o "$COV_BUILD/CMakeFiles/jmap-core.dir/src" \
+    "$GCOV_FLAT" "$COV_BUILD/CMakeFiles/jmap-core.dir/src"
 fi
 
 (

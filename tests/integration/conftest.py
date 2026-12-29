@@ -176,6 +176,12 @@ class JmapEnv:
             ["dovecot", "-c", self.conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         assert wait_for_socket(os.path.join(self.run, "auth-client"))
+        gcov_prefix = os.environ.get("JMAP_GCOV_PREFIX")
+        if gcov_prefix:
+            # Dovecot sanitizes the worker's environment; pass the per-run
+            # gcov counter prefix through the synthetic state directory.
+            with open(os.path.join(self.run, "jmap-gcov-prefix"), "w") as out:
+                out.write(gcov_prefix + "\n")
         os.makedirs(os.path.join(self.run, "jmap-uploads"), exist_ok=True)
         os.chmod(self.run, 0o777)
         os.chmod(os.path.join(self.run, "jmap-uploads"), 0o777)

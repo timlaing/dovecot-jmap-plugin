@@ -65,18 +65,18 @@ def _post(env, calls, caps=ALL_CAPS, created_ids=None):
         envelope["createdIds"] = created_ids
     assert len(json.dumps(envelope)) <= 4096
     last = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             status, body = env.post(caps, calls, created_ids=created_ids)
         except (OSError, http.client.RemoteDisconnected) as exc:
             last = exc
         else:
-            if status == 200 or not (
-                status == 429 or (status >= 500 and "methodResponses" not in body)
-            ):
+            # Only connection drops and the synthetic concurrency limit are
+            # transient; 5xx problem responses must surface as test failures.
+            if status == 200 or status != 429:
                 return status, body
             last = (status, body)
-        if attempt < 2:
+        if attempt == 0:
             time.sleep(0.1)
     raise AssertionError(f"persistent JMAP request failure: {last!r}")
 
