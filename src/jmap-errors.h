@@ -50,4 +50,9 @@ void jmap_method_error_response(struct json_tree_node *method_responses,
 void jmap_add_object_error(struct json_tree_node *container, const char *key,
 			   enum jmap_error_kind kind, const char *detail);
 
+/* Set error fields inside an existing per-call response object. */
+void jmap_set_method_error(struct json_tree_node *response_args,
+			   enum jmap_error_kind kind, const char *detail,
+			   const char *call_id);
+
 #endif

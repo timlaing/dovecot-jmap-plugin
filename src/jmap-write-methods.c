@@ -205,9 +205,10 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *response_args ATTR_UNUSED,
 	struct json_tree *tree ATTR_UNUSED,
 	struct json_tree_node *created_ids,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED,
+	const char *call_id)
 {
-	struct json_tree_node *resp, *rargs, *created, *not_created,
+	struct json_tree_node *created, *not_created,
 		*updated, *not_updated, *destroyed, *not_destroyed;
 	struct json_tree_node *node;
 	const char *error = NULL, *if_in_state = jmap_arg_str(args, "ifInState");
@@ -216,20 +217,17 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 	if (ctx->mail_user == NULL ||
 	    !jmap_state_matches(ctx->mail_user, pool, "mb", if_in_state,
 				ctx->state_dir, ctx->account_id)) {
-		jmap_method_error_response(method_responses,
+		jmap_set_method_error(response_args,
 			JMAP_ERROR_STATE_MISMATCH,
 			"ifInState does not match", call_id);
 		return;
 	}
-	resp = json_tree_node_add_array(method_responses, NULL);
-	(void)json_tree_node_add_string(resp, NULL, "Mailbox/set");
-	rargs = json_tree_node_add_object(resp, NULL);
-	created = json_tree_node_add_object(rargs, "created");
-	not_created = json_tree_node_add_object(rargs, "notCreated");
-	updated = json_tree_node_add_array(rargs, "updated");
-	not_updated = json_tree_node_add_object(rargs, "notUpdated");
-	destroyed = json_tree_node_add_array(rargs, "destroyed");
-	not_destroyed = json_tree_node_add_object(rargs, "notDestroyed");
+	created = json_tree_node_add_object(response_args, "created");
+	not_created = json_tree_node_add_object(response_args, "notCreated");
+	updated = json_tree_node_add_array(response_args, "updated");
+	not_updated = json_tree_node_add_object(response_args, "notUpdated");
+	destroyed = json_tree_node_add_array(response_args, "destroyed");
+	not_destroyed = json_tree_node_add_object(response_args, "notDestroyed");
 
 	node = jmap_json_member(args, "create");
 	if (node != NULL && json_tree_node_is_object(node)) {
@@ -358,7 +356,7 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 			mailbox_free(&box);
 		}
 	}
-	(void)json_tree_node_add_string(resp, NULL, call_id);
+	(void)call_id;
 }
 
 bool jmap_find_email(struct mail_user *user, pool_t pool,

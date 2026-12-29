@@ -44,7 +44,10 @@ WORKER_BIN=/usr/lib/dovecot/dovecot-jmap-http
 
 chmod 0755 "$TMPDIR"
 mkdir -p "$TMPDIR/run" "$TMPDIR/mail/alice" "$TMPDIR/mail/bob" "$TMPDIR/mail/carl"
-if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
+if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" || \
+      "${JMAP_FILTER_CHECKS:-0}" == "1" || \
+      "${JMAP_READ_CHECKS:-0}" == "1" || \
+      "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
   mkdir -p "$TMPDIR/mail/alice/"{new,cur,tmp}
   for box in '.Sent' '.Drafts' '.Archive' '.Archive.Sub'; do
     mkdir -p "$TMPDIR/mail/alice/$box/"{new,cur,tmp}
@@ -58,8 +61,8 @@ Date: Mon, 28 Dec 2026 12:00:00 +0000
 
 Synthetic body for container-only tests.
 EOF
-  chown -R 1000:1000 "$TMPDIR/mail/alice"
 fi
+chown -R 1000:1000 "$TMPDIR/mail/alice"
 chown -R 1001:1001 "$TMPDIR/mail/bob"
 chown -R 1000:1000 "$TMPDIR/mail/carl"
 cat > "$TMPDIR/passdb" <<'EOF'
@@ -180,7 +183,8 @@ check_status() {
 
 GET_EXPECT=501
 if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
-      "${JMAP_SESSION_CHECKS:-0}" == "1" ]]; then
+      "${JMAP_SESSION_CHECKS:-0}" == "1" || \
+      "${JMAP_FILTER_CHECKS:-0}" == "1" ]]; then
   GET_EXPECT=404
 fi
 check_status 401 "" "" http://127.0.0.1:18080/jmap/

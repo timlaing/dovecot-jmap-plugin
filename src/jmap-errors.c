@@ -154,3 +154,20 @@ void jmap_add_object_error(struct json_tree_node *container, const char *key,
 	(void)json_tree_node_add_number_int(err, "status",
 					    jmap_error_status(kind));
 }
+
+void jmap_set_method_error(struct json_tree_node *response_args,
+			   enum jmap_error_kind kind, const char *detail,
+			   const char *call_id ATTR_UNUSED)
+{
+	string_t *urn = t_str_new(128);
+
+	str_append(urn, "urn:ietf:params:jmap:error:");
+	str_append(urn, jmap_error_type(kind));
+	(void)json_tree_node_add_string(response_args, "type", str_c(urn));
+	(void)json_tree_node_add_string(response_args, "title",
+					jmap_error_title(kind));
+	(void)json_tree_node_add_string(response_args, "detail",
+					detail == NULL ? "" : detail);
+	(void)json_tree_node_add_number_int(response_args, "status",
+					    jmap_error_status(kind));
+}

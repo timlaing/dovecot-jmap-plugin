@@ -45,6 +45,7 @@ struct jmap_conn {
 	string_t *buf;
 	struct jmap_http_request req;
 	bool req_ready;
+	bool aborted;
 	struct auth_client_request *auth_req;
 };
 
@@ -75,6 +76,7 @@ static void conn_destroy(struct jmap_conn *conn)
 		}
 		p = &(*p)->next;
 	}
+	conn->aborted = TRUE;
 	if (conn->auth_req != NULL)
 		auth_client_request_abort(&conn->auth_req, "connection closed");
 	if (conn->timeout != NULL)
@@ -265,6 +267,8 @@ static void auth_callback(struct auth_client_request *request ATTR_UNUSED,
 	const char *error = NULL;
 
 	conn->auth_req = NULL;
+	if (conn->aborted)
+		return;
 	if (status != AUTH_REQUEST_STATUS_OK) {
 		conn_send_problem(conn, 401,
 			"urn:ietf:params:jmap:error:authenticationFail",
@@ -401,8 +405,8 @@ static void conn_input(struct jmap_conn *conn)
 					"Service Unavailable",
 					"JMAP is disabled by configuration", NULL);
 				conn_destroy(conn);
-			} else {
-				(void)conn_start_auth(conn);
+			} else if (!conn_start_auth(conn)) {
+				conn_destroy(conn);
 			}
 		}
 	} T_END;
