@@ -128,8 +128,11 @@ set(CPACK_PACKAGE_VENDOR "dovecot-jmap-plugin contributors")
 set(CPACK_PACKAGE_CONTACT "Tim Laing <11019084+timlaing@users.noreply.github.com>")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "JMAP plugin for Dovecot 2.4")
 set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
-    "Pre-release scaffold for a Dovecot 2.4 plugin implementing JMAP support.
- Installs no active JMAP endpoints until the implementation lands.")
+    "JMAP (RFC 8620/8621) plugin and HTTP worker for Dovecot 2.4.
+Provides session, mailbox, email, thread, blob, filter and submission
+endpoints using Dovecot authentication and file-backed state.
+JMAP is disabled by default; review /etc/dovecot/conf.d/95-jmap.conf before
+enabling it, including TLS termination for non-loopback listeners.")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/timlaing/dovecot-jmap-plugin")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_DEBIAN_PACKAGE_VERSION "${PROJECT_VERSION}-1")

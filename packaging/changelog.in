@@ -1,6 +1,6 @@
 dovecot-jmap-plugin (@JMAP_VERSION@-1) unstable; urgency=medium
 
-  * Pre-release scaffold package built from source.
-  * No JMAP endpoints are active; plugin fails closed by default.
+  * JMAP (RFC 8620/8621) plugin, settings module and HTTP worker.
+  * Ships /etc/dovecot/conf.d/95-jmap.conf with JMAP disabled by default.
 
  -- Tim Laing <11019084+timlaing@users.noreply.github.com>  @DEBIAN_CHANGELOG_DATE@
