@@ -1,6 +1,6 @@
 # Implementation plan - dovecot-jmap-plugin
 
-Status: **authoritative implementation plan** (pre-release scaffold).
+Status: **R00-R15 implemented**; draft `2026.12.1` prepared, unpublished.
 Mirrored at `docs/development/implementation-plan.md` for the published docs;
 Section 11 records execution decisions and corrections to carry into the
 corresponding roadmap PRs.
@@ -820,24 +820,24 @@ and again in the final assembled gate.
 
 ### Merged implementation record (R01-R15)
 
-|ID|PR|Squash commit on `main`|Docker verification|
-|--|--|--|--|
-|R00|root exception (`50b73c6`)|`50b73c6`|`doveconf -n`, CTest ABI, `lintian`|
-|R01|#20|`7abd297`|`doveconf -n`, CTest settings/bounds, `lintian`|
-|R02|#21|`bb5bcc9`|synthetic Dovecot auth/userdb smoke, privilege drop|
-|R03|#22|`871cec7`|RFC 8620 core CTest, envelope and result-reference checks|
-|R04|#23|`e68d412`|session serialization CTest, 302/SSE smoke|
-|R05|#24|`9f41639`|Maildir mailbox model CTest + synthetic storage smoke|
-|R06|#25|`473a7ad`|Email/blob CTest + upload/download isolation smoke|
-|R07|#26|`8f63f0b`|state/journal CTest + read-method smoke|
-|R08|#27|`3cf643b`|write-method smoke on disposable Maildir|
-|R09|#28|`ecce3c1`|mock SMTP sink submission smoke|
-|R10|#29|`d8ae6a8`|filter AST CTest + query/SearchSnippet smoke|
-|R11|#30|`a417813`|abuse corpus, GCC `-fanalyzer`, deadline/concurrency smoke|
-|R12|#31|`98d334a`|pytest Docker integration suite in `CI / gate`|
-|R13|#32|`cb2e783`|CI + CalVer packages, conffile upgrade check, release dry run|
-|R14|#33|`ea3a6ad`|gcov coverage floor, GCC analyzer, strict MkDocs docs|
-|R15|gate|pending|`scripts/check-release-gate.py`, draft-only release verification|
+| ID  | PR                         | Squash commit on `main` | Docker verification                                              |
+| --- | -------------------------- | ----------------------- | ---------------------------------------------------------------- |
+| R00 | root exception (`50b73c6`) | `50b73c6`               | `doveconf -n`, CTest ABI, `lintian`                              |
+| R01 | #20                        | `7abd297`               | `doveconf -n`, CTest settings/bounds, `lintian`                  |
+| R02 | #21                        | `bb5bcc9`               | synthetic Dovecot auth/userdb smoke, privilege drop              |
+| R03 | #22                        | `871cec7`               | RFC 8620 core CTest, envelope and result-reference checks        |
+| R04 | #23                        | `e68d412`               | session serialization CTest, 302/SSE smoke                       |
+| R05 | #24                        | `9f41639`               | Maildir mailbox model CTest + synthetic storage smoke            |
+| R06 | #25                        | `473a7ad`               | Email/blob CTest + upload/download isolation smoke               |
+| R07 | #26                        | `8f63f0b`               | state/journal CTest + read-method smoke                          |
+| R08 | #27                        | `3cf643b`               | write-method smoke on disposable Maildir                         |
+| R09 | #28                        | `ecce3c1`               | mock SMTP sink submission smoke                                  |
+| R10 | #29                        | `d8ae6a8`               | filter AST CTest + query/SearchSnippet smoke                     |
+| R11 | #30                        | `a417813`               | abuse corpus, GCC `-fanalyzer`, deadline/concurrency smoke       |
+| R12 | #31                        | `98d334a`               | pytest Docker integration suite in `CI / gate`                   |
+| R13 | #32                        | `cb2e783`               | CI + CalVer packages, conffile upgrade check, release dry run    |
+| R14 | #33                        | `ea3a6ad`               | gcov coverage floor, GCC analyzer, strict MkDocs docs            |
+| R15 | gate                       | pending                 | `scripts/check-release-gate.py`, draft-only release verification |
 
 Docker evidence commands for the assembled head:
 `scripts/check.sh`, `scripts/check-static-analysis.sh`, `scripts/check-package.sh`,
