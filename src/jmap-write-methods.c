@@ -320,7 +320,8 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 						JMAP_ERROR_INVALID_REQUEST,
 						"Cannot rename mailbox");
 				} else {
-					(void)json_tree_node_add_true(updated, id);
+					(void)json_tree_node_add_string(updated, NULL,
+									id);
 				}
 				mailbox_free(&src);
 				mailbox_free(&dst);
@@ -629,7 +630,7 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 					JMAP_ERROR_SERVER_ERROR,
 					"Failed to update keywords");
 			else
-				(void)json_tree_node_add_true(updated, id);
+				(void)json_tree_node_add_string(updated, NULL, id);
 		}
 	}
 	node = jmap_json_member(args, "destroy");

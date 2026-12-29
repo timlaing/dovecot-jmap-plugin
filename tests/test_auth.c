@@ -32,11 +32,37 @@ int main(void)
 		fprintf(stderr, "basic decode failed: %s\n", error);
 		return 1;
 	}
-	if (jmap_auth_basic_decode("Basic !!!", pool, &user, &password, &error) ||
-	    jmap_auth_basic_decode("Bearer token", pool, &user, &password, &error) ||
-	    jmap_auth_basic_decode("Basic dXNlcg==", pool, &user, &password, &error) ||
-	    jmap_auth_basic_decode(NULL, pool, &user, &password, &error)) {
-		fprintf(stderr, "invalid Basic credentials accepted\n");
+	{
+		static const char *const invalid[] = {
+			"Basic !!!",
+			"Bearer token",
+			"Basic dXNlcg==",
+			"Basic ",
+			"Basic %%%",
+			"Basic YmFkCnVzZXI6cGFzcw==",
+			"Basic OnBhc3M=",
+			NULL
+		};
+		for (unsigned int i = 0; invalid[i] != NULL; i++) {
+			if (jmap_auth_basic_decode(invalid[i], pool, &user,
+						   &password, &error)) {
+				fprintf(stderr,
+					"invalid Basic credentials accepted: '%s'\n",
+					invalid[i]);
+				return 1;
+			}
+		}
+		if (jmap_auth_basic_decode(NULL, pool, &user,
+					   &password, &error)) {
+			fprintf(stderr, "NULL Basic header accepted\n");
+			return 1;
+		}
+	}
+	/* Multiple spaces after Basic are allowed and must be skipped. */
+	if (!jmap_auth_basic_decode("Basic   dXNlcjpwYXNz", pool,
+				    &user, &password, &error) ||
+	    strcmp(user, "user") != 0 || strcmp(password, "pass") != 0) {
+		fprintf(stderr, "extra-space Basic decode failed: %s\n", error);
 		return 1;
 	}
 
@@ -55,9 +81,20 @@ int main(void)
 		fprintf(stderr, "identity from auth args failed: %s\n", error);
 		return 1;
 	}
-	if (jmap_auth_identity_from_args(no_user, pool, &identity, &error)) {
+	if (jmap_auth_identity_from_args(no_user, pool, &identity, &error) ||
+	    jmap_auth_identity_from_args(NULL, pool, &identity, &error)) {
 		fprintf(stderr, "identity accepted without canonical user\n");
 		return 1;
+	}
+	{
+		static const char *const with_no_equals[] = {
+			"garbage", "user=", NULL
+		};
+		if (jmap_auth_identity_from_args(with_no_equals, pool,
+						 &identity, &error)) {
+			fprintf(stderr, "empty canonical user accepted\n");
+			return 1;
+		}
 	}
 	/* Identity derivation never takes a request header or body parameter. */
 	if (jmap_auth_identity_from_args(args, pool, &identity, &error) &&

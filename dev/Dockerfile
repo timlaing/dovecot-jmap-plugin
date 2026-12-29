@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     curl \
     dovecot-core \
     dovecot-dev \
+    gcovr \
     git \
     lintian \
     python3 \

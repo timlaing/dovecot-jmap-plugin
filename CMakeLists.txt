@@ -8,6 +8,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(JMAP_WERROR "Treat compiler warnings as errors" ON)
+option(JMAP_GCOV_CHILD "Flush gcov counters from forked request children" OFF)
 
 find_path(DOVECOT_INCLUDE_DIR NAMES lib.h PATH_SUFFIXES dovecot REQUIRED)
 # Dovecot's public headers require its generated config.h to be included first.
@@ -73,6 +74,9 @@ target_link_libraries(jmap-core PUBLIC jmap-settings-lib
 add_executable(dovecot-jmap-http src/jmap-worker.c)
 target_link_libraries(dovecot-jmap-http PRIVATE
     jmap-core "${LIBDOVECOT}" "${LIBDOVECOT_STORAGE}")
+if (JMAP_GCOV_CHILD)
+    target_compile_definitions(dovecot-jmap-http PRIVATE JMAP_GCOV_CHILD)
+endif ()
 set_target_properties(dovecot-jmap-http PROPERTIES
     INSTALL_RPATH "/usr/lib/dovecot")
 

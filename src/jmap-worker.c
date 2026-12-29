@@ -24,12 +24,40 @@
 #include "jmap-settings.h"
 #include "jmap-worker.h"
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#ifdef JMAP_GCOV_CHILD
+extern void __gcov_reset(void);
+extern void __gcov_dump(void);
+
+/* Each storage child writes counters to a shared, lock-protected prefix so
+   concurrent _exit() children cannot clobber one another's .gcda files. */
+static void gcov_child_dump(void)
+{
+	int fd;
+
+	(void)mkdir("/tmp/jmap-gcov-child", 0700);
+	(void)setenv("GCOV_PREFIX", "/tmp/jmap-gcov-child", 1);
+	(void)setenv("GCOV_PREFIX_STRIP", "0", 1);
+	fd = open("/tmp/jmap-gcov-child.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+	if (fd >= 0) {
+		(void)flock(fd, LOCK_EX);
+		__gcov_dump();
+		(void)flock(fd, LOCK_UN);
+		(void)close(fd);
+	} else {
+		__gcov_dump();
+	}
+}
+#endif
 
 struct jmap_conn {
 	struct jmap_conn *next;
@@ -211,6 +239,11 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 	/* Storage child: detach from the parent's ioloop (which shares its
 	   epoll instance) and close privileged descriptor copies before any
 	   storage I/O. */
+#ifdef JMAP_GCOV_CHILD
+	/* Discard counters inherited from the parent; this child's _exit()
+	   would otherwise bypass libgcov's atexit dump entirely. */
+	__gcov_reset();
+#endif
 	child_close_privileged_fds(conn);
 	{
 		struct ioloop *child_ioloop = io_loop_create();
@@ -231,6 +264,9 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 			"Unable to initialize storage for the authenticated account",
 			NULL);
 		i_info("jmap audit outcome=storage_init_failed status=403");
+#ifdef JMAP_GCOV_CHILD
+		gcov_child_dump();
+#endif
 		_exit(1);
 	}
 
@@ -254,6 +290,9 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 	i_stream_unref(&conn->input);
 	if (conn->fd >= 0)
 		(void)close(conn->fd);
+#ifdef JMAP_GCOV_CHILD
+	gcov_child_dump();
+#endif
 	_exit(0);
 }
 
@@ -445,8 +484,16 @@ static void accept_connections(void *context ATTR_UNUSED)
 			break;
 		}
 		if (worker.conn_count >= worker.settings->jmap_max_concurrent_requests) {
+			int out_fd = dup(fd);
 			struct istream *in = i_stream_create_fd_autoclose(&fd, 4096);
-			struct ostream *out = o_stream_create_fd_autoclose(&fd, 4096);
+			struct ostream *out;
+
+			if (out_fd < 0) {
+				i_error("dup(client): %m");
+				i_stream_unref(&in);
+				continue;
+			}
+			out = o_stream_create_fd_autoclose(&out_fd, 4096);
 			jmap_http_write_problem(out, 503,
 				"urn:ietf:params:jmap:error:limit",
 				"Too Many Requests", "Concurrency limit reached", NULL);
@@ -521,6 +568,9 @@ int main(int argc, char **argv)
 	const char *auth_socket;
 	int c;
 
+	/* A client that keeps writing after we reject and close its connection
+	   must not terminate the listener via SIGPIPE. */
+	signal(SIGPIPE, SIG_IGN);
 	memset(&worker, 0, sizeof(worker));
 	worker.service = master_service_init("jmap",
 		MASTER_SERVICE_FLAG_STANDALONE, &argc, &argv, "");

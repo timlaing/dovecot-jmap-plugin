@@ -5,6 +5,7 @@
  */
 
 #include "lib.h"
+#include "str.h"
 #include "jmap-settings.h"
 
 #include <stdio.h>
@@ -63,6 +64,34 @@ static int test_defaults(void)
 	return 0;
 }
 
+static int test_length_limits(void)
+{
+	string_t *value = t_str_new(1024);
+	static const char *const keys[] = {
+		"jmap_url_prefix", "jmap_auth_socket", "jmap_submission_sink", NULL
+	};
+	unsigned int i;
+
+	for (i = 0; keys[i] != NULL; i++) {
+		const char *error = NULL;
+		struct jmap_settings *set = NULL;
+		int ret;
+
+		str_truncate(value, 0);
+		str_append_c(value, '/');
+		for (unsigned int j = 0; j < 600; j++)
+			str_append_c(value, 'a');
+		if (keys[i][0] == 'j' && strcmp(keys[i], "jmap_url_prefix") == 0)
+			str_append_c(value, '/');
+		ret = check_config(keys[i], str_c(value), &set, &error);
+		if (ret != -1) {
+			fprintf(stderr, "overlong %s accepted\n", keys[i]);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int main(void)
 {
 	static const struct {
@@ -94,13 +123,15 @@ int main(void)
 		{ "jmap_listen", "", FALSE },
 		{ "jmap_port", "0", FALSE },
 		{ "jmap_auth_socket", "/run/dovecot/auth-client", TRUE },
+		{ "jmap_url_prefix", "/jmap/?x=1/", FALSE },
+		{ "jmap_url_prefix", "/jmap/#x/", FALSE },
 		{ "unknown_setting", "yes", FALSE },
 	};
 	const char *error;
 	struct jmap_settings *set;
 	unsigned int i;
 
-	if (test_defaults() != 0)
+	if (test_defaults() != 0 || test_length_limits() != 0)
 		return 1;
 
 	for (i = 0; i < N_ELEMENTS(cases); i++) {

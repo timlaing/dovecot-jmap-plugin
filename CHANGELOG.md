@@ -36,6 +36,9 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
   configuration, troubleshooting and migration documentation.
 - Codecov OIDC upload, SonarQube Cloud issue fixes, and enabled CodeRabbit and
   Copilot automatic review policy.
+- Raised line coverage above 90% with expanded C and synthetic integration
+  tests, fixed SIGPIPE and JSON response-array bugs found by those tests, and
+  enforced a 90% coverage floor.
 
 No release exists yet. Release entries are prepared by Release Drafter and
 published only after owner authorization.

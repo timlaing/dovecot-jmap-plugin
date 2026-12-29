@@ -5,7 +5,9 @@
  */
 
 #include "lib.h"
+#include "str.h"
 #include "jmap-dispatch.h"
+#include "jmap-errors.h"
 #include "jmap-json.h"
 #include "jmap-request.h"
 
@@ -55,6 +57,134 @@ static int expect_status(const char *name, const char *body,
 	if (tree != NULL)
 		json_tree_unref(&tree);
 	return 0;
+}
+
+static int test_error_helpers(void)
+{
+	static const unsigned int count = JMAP_ERROR_AUTH_OUTAGE + 2;
+	unsigned int kind;
+	string_t *buf = t_str_new(256);
+	struct ostream *out;
+	struct json_tree *tree, *error_tree;
+	struct json_tree_node *root, *container;
+
+	for (kind = 0; kind < count; kind++) {
+		const char *type = jmap_error_type((enum jmap_error_kind)kind);
+		const char *title = jmap_error_title((enum jmap_error_kind)kind);
+		unsigned int status = jmap_error_status((enum jmap_error_kind)kind);
+
+		if (type == NULL || title == NULL || status == 0)
+			return 1;
+	}
+	tree = jmap_error_object(JMAP_ERROR_LIMIT, "too many", 413);
+	if (tree == NULL ||
+	    strstr(jmap_json_to_text(tree), "urn:ietf:params:jmap:error:limit") == NULL) {
+		fprintf(stderr, "jmap_error_object failed\n");
+		return 1;
+	}
+	json_tree_unref(&tree);
+	tree = jmap_error_object(JMAP_ERROR_NOT_FOUND, NULL, 404);
+	if (tree == NULL)
+		return 1;
+	json_tree_unref(&tree);
+
+	out = o_stream_create_buffer(buf);
+	jmap_error_problem(out, JMAP_ERROR_NOT_IMPLEMENTED, "unsupported", NULL);
+	o_stream_flush(out);
+	if (strstr(str_c(buf), "HTTP/1.1 501 ") == NULL ||
+	    strstr(str_c(buf), "notImplemented") == NULL) {
+		fprintf(stderr, "jmap_error_problem invalid: %s\n", str_c(buf));
+		return 1;
+	}
+	o_stream_unref(&out);
+
+	if (!json_tree_create_object(&root))
+		return 1;
+	container = json_tree_node_add_object(root, "errors");
+	jmap_add_object_error(container, "e1", JMAP_ERROR_STATE_MISMATCH, NULL);
+	jmap_set_method_error(root, JMAP_ERROR_CONCURRENCY, "busy", "c1");
+	{
+		struct json_tree_node *responses = json_tree_node_add_array(root, "responses");
+		jmap_method_error_response(responses, JMAP_ERROR_SERVER_ERROR, NULL, "c2");
+	}
+	error_tree = json_tree_node_get_tree(root);
+	{
+		const char *text = jmap_json_to_text(error_tree);
+		if (strstr(text, "stateMismatch") == NULL ||
+		    strstr(text, "concurrency") == NULL ||
+		    strstr(text, "serverError") == NULL) {
+			fprintf(stderr, "error helper output invalid: %s\n", text);
+			return 1;
+		}
+	}
+	json_tree_unref(&error_tree);
+	return 0;
+}
+
+static int test_reference_paths(void)
+{
+	static const char *const core_only[] = { JMAP_CORE_CAPABILITY, NULL };
+	static const char *const mail_only[] = { JMAP_MAIL_CAPABILITY, NULL };
+	struct jmap_settings settings;
+	struct jmap_dispatch_ctx ctx;
+	int ret = 0;
+
+	memset(&settings, 0, sizeof(settings));
+	settings.jmap_max_calls_per_request = 8;
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.settings = &settings;
+	T_BEGIN {
+		/* Known method whose capability is not declared. */
+		{
+			static const char *body =
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Core/echo\",{},\"c1\"]]}";
+			struct json_tree *tree = NULL;
+			unsigned int status = jmap_core_handle_request(&ctx,
+				body, strlen(body), mail_only, &tree);
+			const char *text = tree == NULL ? "" : jmap_json_to_text(tree);
+			if (status != 200 || strstr(text, "unknownCapability") == NULL) {
+				fprintf(stderr, "missing capability not detected: %s\n", text);
+				ret = 1;
+			}
+			if (tree != NULL)
+				json_tree_unref(&tree);
+		}
+		/* Result reference errors: no path, path into scalar, missing node. */
+		{
+			static const char *const bodies[] = {
+				"{\"using\":[\"urn:ietf:params:jmap:core\"],"
+				"\"methodCalls\":[[\"Core/echo\",{\"v\":\"hello\"},\"c1\"],"
+				"[\"Core/echo\",{\"v\":\"#c1\"},\"c2\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:core\"],"
+				"\"methodCalls\":[[\"Core/echo\",{\"v\":\"hello\"},\"c1\"],"
+				"[\"Core/echo\",{\"v\":\"#c1/1/v/0\"},\"c2\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:core\"],"
+				"\"methodCalls\":[[\"Core/echo\",{\"v\":{\"a\":1}},\"c1\"],"
+				"[\"Core/echo\",{\"v\":\"#c1/1/v/missing\"},\"c2\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:core\"],"
+				"\"methodCalls\":[[\"Core/echo\",{\"v\":\"hello\"},\"c1\"],"
+				"[\"Core/echo\",{\"v\":\"#c999/1/v\"},\"c2\"]]}",
+				NULL
+			};
+			for (unsigned int i = 0; bodies[i] != NULL; i++) {
+				struct json_tree *tree = NULL;
+				unsigned int status = jmap_core_handle_request(&ctx,
+					bodies[i], strlen(bodies[i]), core_only, &tree);
+				const char *text = tree == NULL ? "" : jmap_json_to_text(tree);
+				if (status != 200 ||
+				    strstr(text, "invalid result reference") == NULL) {
+					fprintf(stderr,
+						"reference case %u not rejected: %s\n",
+						i, text);
+					ret = 1;
+				}
+				if (tree != NULL)
+					json_tree_unref(&tree);
+			}
+		}
+	} T_END;
+	return ret;
 }
 
 int main(void)
@@ -127,6 +257,8 @@ int main(void)
 			fprintf(stderr, "FAIL problem details schema: %s\n", text);
 			ret = 1;
 		}
+		ret |= test_error_helpers();
+		ret |= test_reference_paths();
 	} T_END;
 	if (ret == 0)
 		printf("RFC 8620 core engine tests OK\n");

@@ -65,6 +65,7 @@ jmap_auth_socket = {root}/run/auth-client
 jmap_listen = 127.0.0.1
 jmap_port = {port}
 jmap_max_request_size = 4096
+jmap_max_concurrent_requests = 64
 jmap_submission_sink = 127.0.0.1:2525
 """
 

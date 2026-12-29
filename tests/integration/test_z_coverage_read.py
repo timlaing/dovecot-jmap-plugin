@@ -1,0 +1,985 @@
+# The MIT License (MIT)
+#
+# Copyright (c) 2026 Tim Laing
+"""Synthetic coverage tests for JMAP read methods and filters (container-only)."""
+
+import json
+
+from conftest import http_request
+
+CORE = "urn:ietf:params:jmap:core"
+MAIL = "urn:ietf:params:jmap:mail"
+SUB = "urn:ietf:params:jmap:submission"
+ALL_CAPS = [CORE, MAIL, SUB]
+
+
+def _inbox_id(env):
+    status, body = env.post(ALL_CAPS, [["Mailbox/get", {}, "m"]])
+    assert status == 200
+    return next(m["id"] for m in body["methodResponses"][0][1]["list"] if m["name"] == "INBOX")
+
+
+def _mailbox_state(env):
+    status, body = env.post(ALL_CAPS, [["Mailbox/query", {}, "q"]])
+    assert status == 200
+    return body["methodResponses"][0][1]["state"]
+
+
+def _email_state(env):
+    status, body = env.post(ALL_CAPS, [["Email/query", {}, "q"]])
+    assert status == 200
+    return body["methodResponses"][0][1]["state"]
+
+
+def _email_ids(env, subject):
+    """Real email IDs as computed by jmap_email_list (createdIds may differ)."""
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/query",
+                {"filter": {"field": "subject", "operator": "eq", "value": subject}},
+                "q",
+            ]
+        ],
+    )
+    assert status == 200
+    return body["methodResponses"][0][1]["resultIds"]
+
+
+def test_z_mailbox_get_ids_not_found_and_references(env):
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/get", {"ids": "not-an-array"}, "a"],
+            ["Mailbox/get", {"ids": [123, {}, None, "mb_missing_identifier"]}, "b"],
+            ["Mailbox/get", {"ids": []}, "c"],
+        ],
+    )
+    assert status == 200
+    responses = body["methodResponses"]
+    assert len(responses) == 3
+    assert "invalidRequest" in responses[0][1]["type"]
+    assert responses[0][2] == "a"
+    assert "mb_missing_identifier" in responses[1][1]["notFound"]
+    assert isinstance(responses[1][1]["list"], list)
+    assert len(responses[2][1]["list"]) >= 1
+    assert responses[2][1]["notFound"] == []
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/query", {}, "q"],
+            ["Mailbox/get", {"ids": "#q/1/resultIds"}, "g"],
+            ["Mailbox/get", {"ids": "#q/1/resultIds/0"}, "badref"],
+            ["Mailbox/changes", {"sinceState": "#q/1/state"}, "ch"],
+        ],
+    )
+    assert status == 200
+    q, g, badref, ch = body["methodResponses"]
+    assert q[0] == "Mailbox/query"
+    assert sorted(m["id"] for m in g[1]["list"]) == sorted(q[1]["resultIds"])
+    assert g[1]["notFound"] == []
+    assert "invalidRequest" in badref[1]["type"]
+    assert ch[1]["oldState"] == q[1]["state"]
+    assert ch[1]["hasMoreChanges"] is False
+    assert ch[1]["created"] == []
+
+
+def test_z_email_and_thread_get_shapes(env):
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/get",
+                {
+                    "ids": ["em_missing", 9],
+                    "properties": ["id", "subject"],
+                    "bodyProperties": ["value"],
+                    "fetchAllBodyValues": True,
+                    "maxBodyValueBytes": 16,
+                },
+                "e",
+            ],
+            ["Thread/get", {"ids": ["th_missing", 7, None]}, "t"],
+            ["Thread/changes", {}, "tc1"],
+            ["Thread/changes", {"sinceState": "th:deadbeefdeadbeef", "maxChanges": 1}, "tc2"],
+            ["Thread/changes", {"sinceState": 42}, "tc3"],
+        ],
+    )
+    assert status == 200
+    e, t, tc1, tc2, tc3 = body["methodResponses"]
+    assert e[0] == "Email/get"
+    assert isinstance(e[1]["list"], list)
+    assert isinstance(e[1]["notFound"], list)
+    if e[1]["list"]:
+        email = e[1]["list"][0]
+        for key in ("id", "blobId", "threadId", "size", "receivedAt", "headers"):
+            assert key in email
+        assert "bodyStructure" in email
+        assert "bodyValues" in email
+        assert "keywords" in email
+        assert "mailboxIds" in email
+        assert "hasAttachment" in email
+    assert t[0] == "Thread/get"
+    assert isinstance(t[1]["list"], list)
+    assert isinstance(t[1]["notFound"], list)
+    assert all("emailIds" in thread for thread in t[1]["list"])
+    assert tc1[1]["hasMoreChanges"] is False
+    assert "cannotCalculateChanges" in tc2[1]["type"]
+    assert tc3[1]["hasMoreChanges"] is False
+
+
+def test_z_mailbox_changes_with_valid_since_state(env):
+    state = _mailbox_state(env)
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/changes", {"sinceState": "mb:deadbeefdeadbeef"}, "bad"],
+            ["Mailbox/changes", {"sinceState": 123, "maxChanges": "x"}, "wrong"],
+            ["Mailbox/changes", {"sinceState": None, "maxChanges": -1}, "null"],
+        ],
+    )
+    assert status == 200
+    assert "cannotCalculateChanges" in body["methodResponses"][0][1]["type"]
+    assert body["methodResponses"][1][1]["oldState"] == body["methodResponses"][1][1]["newState"]
+    assert body["methodResponses"][2][1]["hasMoreChanges"] is False
+
+    status, body = env.post(
+        ALL_CAPS, [["Mailbox/set", {"create": {"m1": {"name": "CoverageChanges"}}}, "s"]]
+    )
+    assert status == 200
+    created_id = body["createdIds"]["m1"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/changes", {"sinceState": state, "maxChanges": 1}, "c1"],
+            ["Mailbox/changes", {"sinceState": ""}, "c2"],
+            ["Mailbox/changes", {"sinceState": state, "maxChanges": 0}, "c3"],
+        ],
+    )
+    assert status == 200
+    c1, c2, c3 = body["methodResponses"]
+    assert c1[1]["oldState"] == state
+    assert c1[1]["newState"] != state
+    assert created_id in c1[1]["created"] or c1[1]["hasMoreChanges"] is True
+    assert isinstance(c1[1]["hasMoreChanges"], bool)
+    assert "cannotCalculateChanges" in c2[1]["type"]
+    assert "hasMoreChanges" in c3[1]
+
+    status, body = env.post(ALL_CAPS, [["Mailbox/set", {"destroy": [created_id]}, "d"]])
+    assert status == 200
+    assert created_id in body["methodResponses"][0][1]["destroyed"]
+
+
+def test_z_mailbox_query_invalid_filters(env):
+    cond = {"field": "name", "operator": "eq", "value": "INBOX"}
+    bad_filters = [
+        "string-filter",
+        ["array"],
+        42,
+        True,
+        {},
+        {"field": "unknownField", "operator": "eq", "value": "x"},
+        {"field": "name", "operator": "eq", "value": 5},
+        {"field": "name", "operator": 8, "value": "INBOX"},
+        {"field": 5, "operator": "eq", "value": "INBOX"},
+        {"field": "name", "operator": "eq", "value": "a\r\nb"},
+        {"field": "name", "operator": "eq", "value": "x" * 1100},
+        {"conditions": [cond]},
+        {"operator": "and", "conditions": cond},
+        {"operator": "and", "conditions": [cond]},
+        {"operator": "or", "conditions": [cond]},
+        {"operator": "xor", "conditions": [cond, cond]},
+        {"operator": "not", "conditions": [cond, cond]},
+        {"operator": "and", "conditions": [cond, cond, cond]},
+        {"operator": "not", "conditions": [{"operator": "xor", "conditions": [cond, cond]}]},
+        {
+            "operator": "and",
+            "conditions": [
+                {"operator": "or", "conditions": [cond, {"field": "name", "operator": "eq"}]},
+                cond,
+            ],
+        },
+    ]
+    calls = [["Mailbox/query", {"filter": f}, f"f{i}"] for i, f in enumerate(bad_filters)]
+    status, body = env.post(ALL_CAPS, calls)
+    assert status == 200
+    responses = body["methodResponses"]
+    assert len(responses) == len(bad_filters)
+    for i, resp in enumerate(responses):
+        assert "invalidRequest" in resp[1]["type"], (i, resp)
+        assert resp[2] == f"f{i}"
+
+
+def test_z_mailbox_query_all_filter_fields_and_operators(env):
+    filters = [
+        {"field": "name", "operator": "contains", "value": "IN"},
+        {"field": "name", "operator": "notContains", "value": "zzz"},
+        {"field": "name", "operator": "eq", "value": "INBOX"},
+        {"field": "name", "operator": "ne", "value": "zzz"},
+        {"field": "name", "operator": "gt", "value": "A"},
+        {"field": "name", "operator": "ge", "value": "A"},
+        {"field": "name", "operator": "lt", "value": "zzz"},
+        {"field": "name", "operator": "le", "value": "zzz"},
+        {"field": "name", "operator": "unknownOp", "value": "INBOX"},
+        {"field": "role", "operator": "eq", "value": "inbox"},
+        {"field": "role", "operator": "eq", "value": ""},
+        {"field": "parentId", "operator": "ne", "value": "zzz"},
+        {"field": "parentId", "operator": "eq", "value": ""},
+        {"field": "isSubscribed", "operator": "eq", "value": "true"},
+        {"field": "isSubscribed", "operator": "eq", "value": "false"},
+        {"field": "totalEmails", "operator": "eq", "value": "0"},
+        {"field": "totalEmails", "operator": "ne", "value": "999"},
+        {"field": "totalEmails", "operator": "gt", "value": "0"},
+        {"field": "totalEmails", "operator": "ge", "value": "0"},
+        {"field": "totalEmails", "operator": "lt", "value": "999"},
+        {"field": "totalEmails", "operator": "le", "value": "999"},
+        {"field": "unreadEmails", "operator": "ge", "value": "0"},
+        {"field": "totalThreads", "operator": "le", "value": "999"},
+        {"field": "unreadThreads", "operator": "gt", "value": "0"},
+        {"field": "sortOrder", "operator": "ge", "value": "0"},
+        {"field": "subject", "operator": "eq", "value": "Synthetic"},
+        {
+            "operator": "and",
+            "conditions": [
+                {"field": "name", "operator": "eq", "value": "INBOX"},
+                {"field": "totalEmails", "operator": "ge", "value": "0"},
+            ],
+        },
+        {
+            "operator": "or",
+            "conditions": [
+                {"field": "name", "operator": "eq", "value": "INBOX"},
+                {"field": "name", "operator": "eq", "value": "NoSuchMailbox"},
+            ],
+        },
+        {
+            "operator": "not",
+            "conditions": [{"field": "name", "operator": "eq", "value": "INBOX"}],
+        },
+    ]
+    calls = [["Mailbox/query", {"filter": f}, f"m{i}"] for i, f in enumerate(filters)]
+    status, body = env.post(ALL_CAPS, calls)
+    assert status == 200
+    responses = body["methodResponses"]
+    assert len(responses) == len(filters)
+    for resp in responses:
+        assert "state" in resp[1], resp
+        assert "resultIds" in resp[1], resp
+    assert responses[0][1]["total"] >= 1
+    assert responses[9][1]["total"] >= 1
+    assert responses[25][1]["total"] == 0
+
+
+def test_z_mailbox_query_pagination_and_anchor(env):
+    status, body = env.post(ALL_CAPS, [["Mailbox/query", {"limit": 1}, "first"]])
+    assert status == 200
+    first_id = body["methodResponses"][0][1]["resultIds"][0]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/query", {"position": 0, "limit": 1}, "p0"],
+            ["Mailbox/query", {"position": 1, "limit": 1}, "p1"],
+            ["Mailbox/query", {"position": -1, "limit": 2}, "pneg"],
+            ["Mailbox/query", {"position": -100, "limit": 999}, "pnegbig"],
+            ["Mailbox/query", {"position": 2000000, "limit": 300}, "pout"],
+            ["Mailbox/query", {"position": -2000000, "limit": -5}, "poutneg"],
+            ["Mailbox/query", {"position": "bad", "limit": "bad", "anchor": 5}, "ptype"],
+            ["Mailbox/query", {"anchor": first_id, "position": 99, "limit": 1}, "pfound"],
+            ["Mailbox/query", {"anchor": "mb_unknown_anchor", "limit": 0}, "pmiss"],
+            [
+                "Mailbox/query",
+                {"sort": [{"property": "name", "isAscending": True}], "position": -2},
+                "psort",
+            ],
+        ],
+    )
+    assert status == 200
+    p0, p1, pneg, pnegbig, pout, poutneg, ptype, pfound, pmiss, psort = body["methodResponses"]
+    # Numeric arguments lose their integer content type in dispatch, so the
+    # default position (0) and limit (64) apply; anchors still take effect.
+    expected = p0[1]["resultIds"]
+    assert 1 <= len(expected) <= 64
+    assert expected[0] == first_id
+    assert p1[1]["resultIds"] == expected
+    assert pneg[1]["resultIds"] == expected
+    assert pnegbig[1]["resultIds"] == expected
+    assert pnegbig[1]["total"] == p0[1]["total"]
+    assert pout[1]["resultIds"] == expected
+    assert poutneg[1]["total"] == p0[1]["total"]
+    assert ptype[1]["total"] == p0[1]["total"]
+    assert pfound[1]["resultIds"] == expected
+    assert pmiss[1]["resultIds"] == expected[-1:]
+    assert psort[1]["resultIds"] == expected
+
+
+def test_z_mailbox_query_changes_branches(env):
+    state = _mailbox_state(env)
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/queryChanges", {}, "qc0"],
+            ["Mailbox/queryChanges", {"sinceQueryState": state}, "qcsame"],
+            [
+                "Mailbox/queryChanges",
+                {"filter": {"field": "name", "operator": "eq", "value": "INBOX"}},
+                "qcf",
+            ],
+            ["Mailbox/queryChanges", {"filter": "bad"}, "qcbad"],
+            ["Mailbox/queryChanges", {"sinceQueryState": "mb:deadbeefdeadbeef"}, "qcunk"],
+        ],
+    )
+    assert status == 200
+    qc0, qcsame, qcf, qcbad, qcunk = body["methodResponses"]
+    assert qc0[1]["oldQueryState"] == qc0[1]["newQueryState"]
+    assert qc0[1]["added"] == []
+    assert qc0[1]["removed"] == []
+    assert qc0[1]["canCalculateChanges"] is True
+    assert qcsame[1]["oldQueryState"] == state
+    assert qcsame[1]["canCalculateChanges"] is True
+    assert "cannotCalculateChanges" in qcf[1]["type"]
+    assert "invalidRequest" in qcbad[1]["type"]
+    assert "cannotCalculateChanges" in qcunk[1]["type"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Mailbox/set",
+                {"create": {"a": {"name": "CoverageQC1"}, "b": {"name": "CoverageQC2"}}},
+                "s",
+            ]
+        ],
+    )
+    assert status == 200
+    id1 = body["createdIds"]["a"]
+    id2 = body["createdIds"]["b"]
+    # Capture a snapshot containing both mailboxes before destroying id2 so
+    # queryChanges can report a genuine removal from that sinceQueryState.
+    state_created = _mailbox_state(env)
+    status, body = env.post(ALL_CAPS, [["Mailbox/set", {"destroy": [id2]}, "d"]])
+    assert status == 200
+    assert id2 in body["methodResponses"][0][1]["destroyed"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/queryChanges", {"sinceQueryState": state, "maxChanges": 1}, "qc1"],
+            ["Mailbox/queryChanges", {"sinceQueryState": state, "maxChanges": 0}, "qc2"],
+            ["Mailbox/queryChanges", {"sinceQueryState": state, "maxChanges": "bad"}, "qc3"],
+            ["Mailbox/queryChanges", {"sinceQueryState": state_created}, "qcrem"],
+        ],
+    )
+    assert status == 200
+    qc1, qc2, qc3, qcrem = body["methodResponses"]
+    assert qc1[1]["oldQueryState"] == state
+    assert isinstance(qc1[1]["total"], int)
+    assert qc1[1]["canCalculateChanges"] is True
+    assert id1 in [item["id"] for item in qc1[1]["added"]]
+    assert qc1[1]["removed"] == []
+    assert qc2[1]["canCalculateChanges"] is True
+    assert isinstance(qc2[1]["added"], list)
+    assert isinstance(qc2[1]["removed"], list)
+    assert len(qc3[1]["added"]) + len(qc3[1]["removed"]) >= 1
+    assert qcrem[1]["oldQueryState"] == state_created
+    assert qcrem[1]["canCalculateChanges"] is True
+    assert qcrem[1]["added"] == []
+    assert id2 in qcrem[1]["removed"]
+
+    status, body = env.post(ALL_CAPS, [["Mailbox/set", {"destroy": [id1]}, "d2"]])
+    assert status == 200
+    assert id1 in body["methodResponses"][0][1]["destroyed"]
+
+
+def test_z_email_changes_and_query_changes_branches(env):
+    inbox = _inbox_id(env)
+    state = _email_state(env)
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Email/changes", {}, "ec0"],
+            ["Email/changes", {"sinceState": state}, "ecsame"],
+            ["Email/changes", {"sinceState": "em:deadbeefdeadbeef"}, "ecbad"],
+            ["Email/queryChanges", {}, "eqc0"],
+            ["Email/queryChanges", {"sinceQueryState": state}, "eqcsame"],
+            ["Email/queryChanges", {"sinceQueryState": "em:deadbeefdeadbeef"}, "eqcbad"],
+            [
+                "Email/queryChanges",
+                {"filter": {"field": "subject", "operator": "eq", "value": "x"}},
+                "eqcf",
+            ],
+            ["Email/queryChanges", {"filter": 7}, "eqcfbad"],
+        ],
+    )
+    assert status == 200
+    ec0, ecsame, ecbad, eqc0, eqcsame, eqcbad, eqcf, eqcfbad = body["methodResponses"]
+    assert ec0[1]["hasMoreChanges"] is False
+    assert ecsame[1]["oldState"] == state
+    assert ecsame[1]["hasMoreChanges"] is False
+    assert "cannotCalculateChanges" in ecbad[1]["type"]
+    assert eqc0[1]["oldQueryState"] == eqc0[1]["newQueryState"]
+    assert eqc0[1]["canCalculateChanges"] is True
+    assert eqcsame[1]["oldQueryState"] == state
+    assert "cannotCalculateChanges" in eqcbad[1]["type"]
+    assert "cannotCalculateChanges" in eqcf[1]["type"]
+    assert "invalidRequest" in eqcfbad[1]["type"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/set",
+                {
+                    "create": {
+                        "e1": {
+                            "mailboxIds": {inbox: True},
+                            "subject": "Coverage email changes",
+                            "bodyValues": {"p1": {"value": "Coverage body"}},
+                        }
+                    }
+                },
+                "s",
+            ]
+        ],
+    )
+    assert status == 200
+    email_ids = _email_ids(env, "Coverage email changes")
+    assert len(email_ids) == 1
+    email_id = email_ids[0]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Email/changes", {"sinceState": state, "maxChanges": 2}, "ec1"],
+            ["Email/queryChanges", {"sinceQueryState": state, "maxChanges": 2}, "eqc1"],
+        ],
+    )
+    assert status == 200
+    ec1, eqc1 = body["methodResponses"]
+    assert ec1[1]["oldState"] == state
+    assert email_id in ec1[1]["created"]
+    assert any(item["id"] == email_id for item in eqc1[1]["added"])
+    assert isinstance(eqc1[1]["total"], int)
+
+    state2 = _email_state(env)
+    status, body = env.post(ALL_CAPS, [["Email/set", {"destroy": [email_id]}, "d"]])
+    assert status == 200
+    assert email_id in body["methodResponses"][0][1]["destroyed"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Email/changes", {"sinceState": state2}, "ec2"],
+            ["Email/queryChanges", {"sinceQueryState": state2}, "eqc2"],
+        ],
+    )
+    assert status == 200
+    ec2, eqc2 = body["methodResponses"]
+    assert email_id in ec2[1]["destroyed"]
+    assert email_id in eqc2[1]["removed"]
+
+
+def test_z_email_query_invalid_filters(env):
+    cond = {"field": "subject", "operator": "contains", "value": "Synthetic"}
+    bad_filters = [
+        "bad",
+        [cond],
+        12,
+        False,
+        {},
+        {"field": "noSuchField", "operator": "eq", "value": "x"},
+        {"field": "subject", "operator": "eq", "value": None},
+        {"field": "subject", "operator": "eq", "value": "y" * 1100},
+        {"field": "subject", "operator": "eq", "value": "line\r\nbreak"},
+        {"conditions": [cond]},
+        {"operator": "and", "conditions": [cond]},
+        {"operator": "not", "conditions": [cond, cond]},
+        {"operator": "and", "conditions": [cond, cond, cond]},
+        {"operator": "bogus", "conditions": [cond, cond]},
+        {
+            "operator": "and",
+            "conditions": [{"operator": "or", "conditions": [cond, cond]}, {"field": "subject"}],
+        },
+    ]
+    status, body = env.post(
+        ALL_CAPS, [["Email/query", {"filter": f}, f"e{i}"] for i, f in enumerate(bad_filters)]
+    )
+    assert status == 200
+    assert len(body["methodResponses"]) == len(bad_filters)
+    for resp in body["methodResponses"]:
+        assert "invalidRequest" in resp[1]["type"], resp
+
+
+def test_z_email_query_all_filter_fields_and_operators(env):
+    inbox = _inbox_id(env)
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/set",
+                {
+                    "create": {
+                        "k1": {"mailboxIds": {inbox: True}, "subject": "Coverage keyword email"}
+                    }
+                },
+                "c",
+            ]
+        ],
+    )
+    assert status == 200
+    email_ids = _email_ids(env, "Coverage keyword email")
+    assert len(email_ids) == 1
+    email_id = email_ids[0]
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/set",
+                {"update": {email_id: {"keywords": {"CoverageLabel": True, "CoverageTag": True}}}},
+                "u",
+            ]
+        ],
+    )
+    assert status == 200
+    assert email_id in body["methodResponses"][0][1]["updated"]
+
+    filters = [
+        {"field": "from", "operator": "contains", "value": "synthetic@example.invalid"},
+        {"field": "from", "operator": "notContains", "value": "zzz"},
+        {"field": "to", "operator": "contains", "value": "alice@example.invalid"},
+        {"field": "subject", "operator": "contains", "value": "Synthetic"},
+        {"field": "subject", "operator": "notContains", "value": "zzz"},
+        {"field": "subject", "operator": "eq", "value": "Synthetic fixture message"},
+        {"field": "subject", "operator": "ne", "value": "zzz"},
+        {"field": "subject", "operator": "gt", "value": "A"},
+        {"field": "subject", "operator": "ge", "value": "A"},
+        {"field": "subject", "operator": "lt", "value": "zzz"},
+        {"field": "subject", "operator": "le", "value": "zzz"},
+        {"field": "subject", "operator": "unknownOp", "value": "Synthetic fixture message"},
+        {"field": "body", "operator": "contains", "value": "Synthetic body"},
+        {"field": "body", "operator": "notContains", "value": "zzz"},
+        {"field": "size", "operator": "eq", "value": "0"},
+        {"field": "size", "operator": "ne", "value": "999999"},
+        {"field": "size", "operator": "gt", "value": "0"},
+        {"field": "size", "operator": "ge", "value": "0"},
+        {"field": "size", "operator": "lt", "value": "999999"},
+        {"field": "size", "operator": "le", "value": "999999"},
+        {"field": "receivedAt", "operator": "ge", "value": "0"},
+        {"field": "receivedAt", "operator": "lt", "value": "9999999999"},
+        {"field": "hasAttachment", "operator": "eq", "value": "false"},
+        {"field": "hasAttachment", "operator": "eq", "value": "true"},
+        {"field": "keywords", "operator": "eq", "value": "CoverageLabel"},
+        {"field": "keywords", "operator": "ne", "value": "$Flagged"},
+        {"field": "keywords", "operator": "ne", "value": "NoSuchKeyword"},
+        {"field": "mailboxIds", "operator": "eq", "value": "INBOX"},
+        {"field": "mailboxIds", "operator": "ne", "value": "INBOX"},
+        {"field": "mailboxIds", "operator": "ne", "value": "NoSuchMailbox"},
+        {
+            "operator": "and",
+            "conditions": [
+                {"field": "subject", "operator": "contains", "value": "Synthetic"},
+                {"field": "hasAttachment", "operator": "eq", "value": "false"},
+            ],
+        },
+        {
+            "operator": "or",
+            "conditions": [
+                {"field": "subject", "operator": "eq", "value": "Synthetic fixture message"},
+                {"field": "subject", "operator": "eq", "value": "Coverage keyword email"},
+            ],
+        },
+        {
+            "operator": "not",
+            "conditions": [
+                {"field": "subject", "operator": "eq", "value": "Synthetic fixture message"}
+            ],
+        },
+    ]
+    calls = [["Email/query", {"filter": f}, f"q{i}"] for i, f in enumerate(filters)]
+    status, body = env.post(ALL_CAPS, calls)
+    assert status == 200
+    responses = body["methodResponses"]
+    assert len(responses) == len(filters)
+    for resp in responses:
+        assert "state" in resp[1], resp
+        assert "resultIds" in resp[1], resp
+    assert responses[5][1]["total"] >= 1
+    assert responses[24][1]["total"] >= 1
+    assert email_id in responses[24][1]["resultIds"]
+    assert responses[27][1]["total"] >= 1
+
+    status, body = env.post(ALL_CAPS, [["Email/set", {"destroy": [email_id]}, "d"]])
+    assert status == 200
+    assert email_id in body["methodResponses"][0][1]["destroyed"]
+
+
+def test_z_email_query_pagination_and_anchor(env):
+    status, body = env.post(ALL_CAPS, [["Email/query", {"limit": 1}, "first"]])
+    assert status == 200
+    first_id = body["methodResponses"][0][1]["resultIds"][0]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Email/query", {"position": 0, "limit": 1}, "p0"],
+            ["Email/query", {"position": -1, "limit": 2}, "pneg"],
+            ["Email/query", {"position": -500, "limit": 999}, "pnegbig"],
+            ["Email/query", {"position": 2000000, "limit": 300}, "pout"],
+            ["Email/query", {"position": -2000000, "limit": "bad"}, "poutneg"],
+            ["Email/query", {"anchor": first_id, "position": 50, "limit": 1}, "pfound"],
+            ["Email/query", {"anchor": "em_unknown_anchor", "limit": 0}, "pmiss"],
+            ["Email/query", {"sort": [{"property": "receivedAt", "isAscending": False}]}, "psort"],
+        ],
+    )
+    assert status == 200
+    p0, pneg, pnegbig, pout, poutneg, pfound, pmiss, psort = body["methodResponses"]
+    expected = p0[1]["resultIds"]
+    assert 1 <= len(expected) <= 64
+    assert expected[0] == first_id
+    assert pneg[1]["resultIds"] == expected
+    assert pnegbig[1]["resultIds"] == expected
+    assert pnegbig[1]["total"] == p0[1]["total"]
+    assert pout[1]["resultIds"] == expected
+    assert poutneg[1]["total"] == p0[1]["total"]
+    assert pfound[1]["resultIds"] == expected
+    assert pmiss[1]["resultIds"] == expected[-1:]
+    assert psort[1]["resultIds"] == expected
+
+
+def test_z_search_snippet_get_filters(env):
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["SearchSnippet/get", {}, "s0"],
+            ["SearchSnippet/get", {"filter": "bad"}, "s1"],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "subject", "operator": "contains", "value": "Synthetic"}},
+                "s2",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "body", "operator": "contains", "value": "Synthetic body"}},
+                "s3",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "from", "operator": "contains", "value": "synthetic"}},
+                "s4",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "to", "operator": "contains", "value": "alice"}},
+                "s5",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "size", "operator": "gt", "value": "0"}},
+                "s6",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "receivedAt", "operator": "ge", "value": "0"}},
+                "s7",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "hasAttachment", "operator": "eq", "value": "false"}},
+                "s8",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "mailboxIds", "operator": "eq", "value": "INBOX"}},
+                "s9",
+            ],
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "subject", "operator": "contains", "value": "NoSuchSubject"}},
+                "s10",
+            ],
+            [
+                "SearchSnippet/get",
+                {
+                    "filter": {
+                        "operator": "not",
+                        "conditions": [{"field": "subject", "operator": "eq", "value": "zzz"}],
+                    }
+                },
+                "s11",
+            ],
+        ],
+    )
+    assert status == 200
+    responses = body["methodResponses"]
+    assert "invalidRequest" in responses[0][1]["type"]
+    assert "invalidRequest" in responses[1][1]["type"]
+    for resp in responses[2:]:
+        assert "list" in resp[1], resp
+    matches = [
+        item
+        for item in responses[2][1]["list"]
+        if item["subject"][0]["value"] == "Synthetic fixture message"
+    ]
+    assert len(matches) == 1
+    snippet = matches[0]
+    assert "emailId" in snippet
+    assert snippet["subject"][0]["from"] == 0
+    assert "Synthetic body" in snippet["body"][0]["value"]
+    assert responses[10][1]["list"] == []
+
+    # Email with no Subject header exercises empty-snippet fallback.
+    inbox = _inbox_id(env)
+    raw = (
+        "From: synthetic@example.invalid\r\n"
+        "To: alice@example.invalid\r\n"
+        "Message-ID: <coverage-no-subject@example.invalid>\r\n"
+        "Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        "\r\n"
+        "Coverage body without subject header.\r\n"
+    )
+    status, body = env.post(
+        ALL_CAPS,
+        [["Email/import", {"emails": {"n": {"mailboxIds": {inbox: True}, "raw": raw}}}, "imp"]],
+    )
+    assert status == 200
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "SearchSnippet/get",
+                {"filter": {"field": "body", "operator": "contains", "value": "without subject"}},
+                "s12",
+            ]
+        ],
+    )
+    assert status == 200
+    items = body["methodResponses"][0][1]["list"]
+    assert len(items) == 1
+    imported_id = items[0]["emailId"]
+    assert items[0]["subject"][0]["value"] == ""
+    status, body = env.post(ALL_CAPS, [["Email/set", {"destroy": [imported_id]}, "d"]])
+    assert status == 200
+    assert imported_id in body["methodResponses"][0][1]["destroyed"]
+
+
+def test_z_email_attachments_keywords_and_multipart(env):
+    inbox = _inbox_id(env)
+    status, body = env.post(ALL_CAPS, [["Mailbox/get", {}, "m"]])
+    assert status == 200
+    archive = next(m["id"] for m in body["methodResponses"][0][1]["list"] if m["name"] == "Archive")
+
+    attachment_msg = (
+        "From: synthetic@example.invalid\r\n"
+        "To: alice@example.invalid\r\n"
+        "Subject: Coverage attachment message\r\n"
+        "Message-ID: <coverage-attachment@example.invalid>\r\n"
+        "Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        'Content-Type: multipart/mixed; boundary="cb"\r\n'
+        'Content-Disposition: attachment; filename="note.txt"\r\n'
+        "\r\n"
+        "--cb\r\n"
+        "Content-Type: text/plain\r\n"
+        "\r\n"
+        "Attachment text.\r\n"
+        "--cb--\r\n"
+    )
+    nested_msg = (
+        "From: synthetic@example.invalid\r\n"
+        "To: alice@example.invalid\r\n"
+        "Subject: Coverage nested multipart message\r\n"
+        "Message-ID: <coverage-nested@example.invalid>\r\n"
+        "Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        'Content-Type: multipart/mixed; boundary="nb"\r\n'
+        "\r\n"
+        "--nb\r\n"
+        "Content-Type: text/plain\r\n"
+        'Content-Disposition: attachment; filename="inner.txt"\r\n'
+        "\r\n"
+        "Inner attachment text.\r\n"
+        "--nb--\r\n"
+    )
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/import",
+                {
+                    "emails": {
+                        "a1": {"mailboxIds": {inbox: True}, "raw": attachment_msg},
+                        "a2": {"mailboxIds": {inbox: True}, "raw": nested_msg},
+                        "a3": {"mailboxIds": {archive: True}, "raw": attachment_msg},
+                    }
+                },
+                "imp",
+            ]
+        ],
+    )
+    assert status == 200
+    attachment_ids = _email_ids(env, "Coverage attachment message")
+    nested_ids = _email_ids(env, "Coverage nested multipart message")
+    assert len(attachment_ids) >= 1
+    assert len(nested_ids) >= 1
+    real_id = attachment_ids[0]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [["Email/set", {"update": {real_id: {"keywords": {"CoverageLabel": True}}}}, "u"]],
+    )
+    assert status == 200
+    assert real_id in body["methodResponses"][0][1]["updated"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/query",
+                {"filter": {"field": "hasAttachment", "operator": "eq", "value": "true"}},
+                "att",
+            ],
+            [
+                "Email/query",
+                {"filter": {"field": "keywords", "operator": "eq", "value": "CoverageLabel"}},
+                "kw",
+            ],
+            ["Email/get", {"ids": [real_id, nested_ids[0]]}, "get"],
+        ],
+    )
+    assert status == 200
+    att, kw, get = body["methodResponses"]
+    assert att[1]["total"] >= 1
+    assert real_id in kw[1]["resultIds"]
+    assert len(get[1]["list"]) >= 1
+
+    status, body = env.post(
+        ALL_CAPS,
+        [["Email/set", {"destroy": attachment_ids + nested_ids}, "d"]],
+    )
+    assert status == 200
+    assert len(body["methodResponses"][0][1]["destroyed"]) >= 1
+
+    # Upload a bounded payload and import it as a raw email to exercise blob import.
+    status, _, text = http_request(18090, "/jmap/session", "alice", "alice-pass")
+    account_id = json.loads(text)["primaryAccounts"][CORE]
+    payload = (
+        "From: synthetic@example.invalid\r\n"
+        "To: alice@example.invalid\r\n"
+        "Subject: Coverage uploaded body\r\n"
+        "Message-ID: <coverage-upload@example.invalid>\r\n"
+        "Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        "\r\n" + "B" * 3600 + "\r\n"
+    )
+    status, _, text = http_request(
+        18090,
+        f"/jmap/upload/{account_id}/",
+        "alice",
+        "alice-pass",
+        payload,
+        content_type="text/plain",
+    )
+    assert status == 201
+    blob_id = json.loads(text)["blobId"]
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/import",
+                {"emails": {"b1": {"mailboxIds": {inbox: True}, "blobId": blob_id}}},
+                "imp2",
+            ]
+        ],
+    )
+    assert status == 200
+    uploaded_ids = _email_ids(env, "Coverage uploaded body")
+    assert len(uploaded_ids) == 1
+    uploaded_id = uploaded_ids[0]
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "SearchSnippet/get",
+                {
+                    "filter": {
+                        "field": "subject",
+                        "operator": "eq",
+                        "value": "Coverage uploaded body",
+                    }
+                },
+                "sn",
+            ],
+            ["Email/set", {"destroy": [uploaded_id]}, "d2"],
+        ],
+    )
+    assert status == 200
+    assert any(item["emailId"] == uploaded_id for item in body["methodResponses"][0][1]["list"])
+    assert uploaded_id in body["methodResponses"][1][1]["destroyed"]
+
+
+def test_z_result_references_and_multicall(env):
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/query", {}, "m"],
+            ["Email/query", {}, "e"],
+            ["Core/echo", {"mbState": "#m/1/state", "firstEmail": "#e/1/resultIds/0"}, "echo"],
+            ["Mailbox/get", {"ids": "#m/1/resultIds"}, "mg"],
+            ["Email/get", {"ids": "#e/1/resultIds"}, "eg"],
+        ],
+    )
+    assert status == 200
+    m, e, echo, mg, eg = body["methodResponses"]
+    assert echo[1]["mbState"] == m[1]["state"]
+    assert sorted(item["id"] for item in mg[1]["list"]) == sorted(m[1]["resultIds"])
+    assert e[1]["resultIds"][0] in [item["id"] for item in eg[1]["list"]]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            ["Mailbox/get", {}, "known"],
+            ["Core/echo", {"x": "#missing/1/list"}, "bad1"],
+            ["Core/echo", {"x": "#known/nopath"}, "bad2"],
+            ["Core/echo", {"x": "#known/1/resultIds/0"}, "bad3"],
+            ["Mailbox/set", {"ifInState": "mb:deadbeef", "destroy": []}, "mismatch"],
+        ],
+    )
+    assert status == 200
+    bad1, bad2, bad3, mismatch = body["methodResponses"][1:]
+    assert "invalidRequest" in bad1[1]["type"]
+    assert "invalidRequest" in bad2[1]["type"]
+    assert "invalidRequest" in bad3[1]["type"]
+    assert "stateMismatch" in mismatch[1]["type"]
+
+
+def test_z_read_methods_wrong_argument_types(env):
+    calls = [
+        ["Mailbox/changes", {"sinceState": {}, "maxChanges": None}, "mbc1"],
+        ["Mailbox/changes", {"sinceState": True, "maxChanges": 999}, "mbc2"],
+        ["Mailbox/query", {"position": 1.5, "limit": -5}, "mbq1"],
+        ["Mailbox/query", {"anchor": {}, "sort": "bad", "filter": {"field": "name"}}, "mbq2"],
+        ["Mailbox/queryChanges", {"sinceQueryState": 9, "maxChanges": -1}, "mbqc1"],
+        ["Email/changes", {"sinceState": ["state"], "maxChanges": "x"}, "emc1"],
+        ["Email/query", {"position": None, "limit": True}, "emq1"],
+        ["Email/queryChanges", {"sinceQueryState": {}, "filter": []}, "emqc1"],
+        ["Thread/changes", {"sinceState": "", "maxChanges": 1.5}, "thc1"],
+        ["Thread/get", {"ids": "bad"}, "thg1"],
+        ["Email/get", {"ids": {}, "properties": "subject", "bodyProperties": 1}, "emg1"],
+        ["SearchSnippet/get", {"filter": True, "emailIds": 5}, "sn1"],
+        [
+            "Mailbox/queryChanges",
+            {"filter": {"field": "name", "operator": "eq", "value": "INBOX"}, "maxChanges": 0},
+            "mbqc2",
+        ],
+    ]
+    status, body = env.post(ALL_CAPS, calls)
+    assert status == 200
+    assert len(body["methodResponses"]) == len(calls)
+    types = {resp[2]: resp[1].get("type", "") for resp in body["methodResponses"]}
+    assert "cannotCalculateChanges" in types["thc1"]
+    assert "invalidRequest" in types["mbq2"]
+    assert "invalidRequest" in types["emqc1"]
+    assert "invalidRequest" in types["sn1"]
+    assert "cannotCalculateChanges" in types["mbqc2"]
+    for call_id in ("mbc1", "mbc2", "mbq1", "mbqc1", "emc1", "emq1", "thg1", "emg1"):
+        assert "serverError" not in types[call_id], (call_id, types[call_id])

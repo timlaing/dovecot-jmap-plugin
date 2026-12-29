@@ -51,3 +51,7 @@ add_test(NAME filter-ast COMMAND test_filter)
 add_executable(test_abuse test_abuse.c)
 target_link_libraries(test_abuse PRIVATE jmap-core "${LIBDOVECOT_STORAGE}" "${LIBDOVECOT}")
 add_test(NAME abuse-input-corpus COMMAND test_abuse)
+
+add_executable(test_json_request test_json_request.c)
+target_link_libraries(test_json_request PRIVATE jmap-core "${LIBDOVECOT}")
+add_test(NAME json-limits-and-request-validation COMMAND test_json_request)

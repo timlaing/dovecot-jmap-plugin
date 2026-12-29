@@ -11,6 +11,24 @@
 #include <stdio.h>
 #include <string.h>
 
+static int expect_parse(const char *name, const char *data, size_t size,
+			size_t max_body, enum jmap_http_parse_result expect)
+{
+	struct jmap_http_request req;
+	size_t total = 0;
+	const char *error = NULL;
+	enum jmap_http_parse_result result =
+		jmap_http_parse(data, size, max_body, &req, &total, &error);
+
+	if (result != expect) {
+		fprintf(stderr, "FAIL %s: got %d expected %d (error=%s)\n",
+			name, (int)result, (int)expect,
+			error == NULL ? "" : error);
+		return 1;
+	}
+	return 0;
+}
+
 static int test_parse(void)
 {
 	static const char *good =
@@ -29,6 +47,13 @@ static int test_parse(void)
 	struct jmap_http_request req;
 	size_t total = 0;
 	const char *error = NULL;
+	char long_line[JMAP_HTTP_MAX_REQUEST_LINE + 16];
+	string_t *trailing;
+	string_t *msg;
+	int ret = 0;
+
+	memset(long_line, 'A', sizeof(long_line) - 1);
+	long_line[sizeof(long_line) - 1] = '\0';
 
 	if (jmap_http_parse(good, strlen(good) - 1, 1024, &req, &total, &error)
 	    != JMAP_HTTP_INCOMPLETE) {
@@ -59,16 +84,115 @@ static int test_parse(void)
 		fprintf(stderr, "total size incorrect: %zu\n", total);
 		return 1;
 	}
-	if (jmap_http_parse(bad_cl, strlen(bad_cl), 1024, &req, &total, &error)
-	    != JMAP_HTTP_ERROR ||
-	    jmap_http_parse(bad_te, strlen(bad_te), 1024, &req, &total, &error)
-	    != JMAP_HTTP_ERROR ||
-	    jmap_http_parse(bad_line, strlen(bad_line), 1024, &req, &total, &error)
-	    != JMAP_HTTP_ERROR) {
-		fprintf(stderr, "malformed request accepted\n");
-		return 1;
+	ret |= expect_parse("empty", "", 0, 1024, JMAP_HTTP_INCOMPLETE);
+	ret |= expect_parse("no-newline", long_line,
+		JMAP_HTTP_MAX_REQUEST_LINE + 1, 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("request-line-incomplete", "GET /jmap/", 10,
+		1024, JMAP_HTTP_INCOMPLETE);
+	ret |= expect_parse("request-line-too-long", long_line,
+		strlen(long_line), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("control-char",
+		"GET /jmap/ HTTP/1.1\x01\r\n\r\n",
+		strlen("GET /jmap/ HTTP/1.1\x01\r\n\r\n"), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("no-spaces", "GET\r\n\r\n",
+		strlen("GET\r\n\r\n"), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("unsupported-method",
+		"PUT /jmap/ HTTP/1.1\r\n\r\n",
+		strlen("PUT /jmap/ HTTP/1.1\r\n\r\n"), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("invalid-target",
+		"GET target HTTP/1.1\r\n\r\n",
+		strlen("GET target HTTP/1.1\r\n\r\n"), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("unsupported-version",
+		"GET /jmap/ HTTP/2.0\r\n\r\n",
+		strlen("GET /jmap/ HTTP/2.0\r\n\r\n"), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("header-incomplete",
+		"GET /jmap/ HTTP/1.1\r\nX: y",
+		strlen("GET /jmap/ HTTP/1.1\r\nX: y"), 1024,
+		JMAP_HTTP_INCOMPLETE);
+	ret |= expect_parse("header-control-char",
+		"GET /jmap/ HTTP/1.1\r\nX: a\x01b\r\n\r\n",
+		strlen("GET /jmap/ HTTP/1.1\r\nX: a\x01b\r\n\r\n"), 1024,
+		JMAP_HTTP_ERROR);
+	ret |= expect_parse("header-no-colon",
+		"GET /jmap/ HTTP/1.1\r\nInvalid\r\n\r\n",
+		strlen("GET /jmap/ HTTP/1.1\r\nInvalid\r\n\r\n"), 1024,
+		JMAP_HTTP_ERROR);
+	ret |= expect_parse("header-empty-name",
+		"GET /jmap/ HTTP/1.1\r\n: value\r\n\r\n",
+		strlen("GET /jmap/ HTTP/1.1\r\n: value\r\n\r\n"), 1024,
+		JMAP_HTTP_ERROR);
+	ret |= expect_parse("header-invalid-name",
+		"GET /jmap/ HTTP/1.1\r\nBad Name: value\r\n\r\n",
+		strlen("GET /jmap/ HTTP/1.1\r\nBad Name: value\r\n\r\n"), 1024,
+		JMAP_HTTP_ERROR);
+
+	msg = t_str_new(65536);
+	str_append(msg, "GET /jmap/ HTTP/1.1\r\n");
+	str_append(msg, "X-Long: ");
+	{
+		char *padding = t_malloc_no0(JMAP_HTTP_MAX_HEADER_LINE + 16);
+		memset(padding, 'B', JMAP_HTTP_MAX_HEADER_LINE + 16);
+		str_append_data(msg, padding, JMAP_HTTP_MAX_HEADER_LINE + 16);
 	}
-	return 0;
+	ret |= expect_parse("header-line-too-long", str_c(msg),
+		str_len(msg), 1024, JMAP_HTTP_ERROR);
+
+	msg = t_str_new(65536);
+	str_append(msg, "GET /jmap/ HTTP/1.1\r\n");
+	str_append(msg, long_line);
+	str_append(msg, ": v\r\n\r\n");
+	ret |= expect_parse("header-name-too-long", str_c(msg),
+		str_len(msg), 1024, JMAP_HTTP_ERROR);
+
+	msg = t_str_new(65536);
+	str_append(msg, "GET /jmap/ HTTP/1.1\r\nX-H: ");
+	{
+		char *padding = t_malloc_no0(JMAP_HTTP_MAX_HEADER_VALUE + 16);
+		memset(padding, 'C', JMAP_HTTP_MAX_HEADER_VALUE + 16);
+		str_append_data(msg, padding, JMAP_HTTP_MAX_HEADER_VALUE + 16);
+	}
+	str_append(msg, "\r\n\r\n");
+	ret |= expect_parse("header-value-too-long", str_c(msg),
+		str_len(msg), 1024, JMAP_HTTP_ERROR);
+
+	msg = t_str_new(65536);
+	str_append(msg, "GET /jmap/ HTTP/1.1\r\n");
+	{
+		unsigned int i;
+		for (i = 0; i < JMAP_HTTP_MAX_HEADERS + 2; i++)
+			str_append(msg, "X-H: v\r\n");
+	}
+	str_append(msg, "\r\n");
+	ret |= expect_parse("too-many-headers", str_c(msg),
+		str_len(msg), 1024, JMAP_HTTP_ERROR);
+
+	ret |= expect_parse("bad-cl",
+		"POST /jmap/ HTTP/1.1\r\nContent-Length: 12x\r\n\r\n",
+		strlen("POST /jmap/ HTTP/1.1\r\nContent-Length: 12x\r\n\r\n"),
+		1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("empty-cl",
+		"POST /jmap/ HTTP/1.1\r\nContent-Length: \r\n\r\n",
+		strlen("POST /jmap/ HTTP/1.1\r\nContent-Length: \r\n\r\n"),
+		1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("overflow-cl",
+		"POST /jmap/ HTTP/1.1\r\n"
+		"Content-Length: 99999999999999999999999999999\r\n\r\n",
+		strlen("POST /jmap/ HTTP/1.1\r\n"
+		"Content-Length: 99999999999999999999999999999\r\n\r\n"),
+		1024, JMAP_HTTP_ERROR);
+	trailing = t_str_new(16384);
+	str_append(trailing,
+		"POST /jmap/ HTTP/1.1\r\nContent-Length: 1\r\n\r\nA");
+	str_append(trailing, long_line);
+	ret |= expect_parse("trailing-bytes", str_c(trailing),
+		str_len(trailing), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("bad-cl-2", bad_cl, strlen(bad_cl), 1024,
+		JMAP_HTTP_ERROR);
+	ret |= expect_parse("bad-te", bad_te, strlen(bad_te), 1024,
+		JMAP_HTTP_ERROR);
+	ret |= expect_parse("bad-line", bad_line, strlen(bad_line), 1024,
+		JMAP_HTTP_ERROR);
+	return ret;
 }
 
 static int test_problem_escaping(void)
@@ -92,6 +216,23 @@ static int test_problem_escaping(void)
 	    size > 1024) {
 		fprintf(stderr, "problem response invalid or unescaped:\n%.*s\n",
 			(int)size, data);
+		return 1;
+	}
+	o_stream_unref(&out);
+
+	/* extra_headers lacking a trailing CRLF must still be terminated. */
+	buf = t_str_new(256);
+	out = o_stream_create_buffer(buf);
+	jmap_http_write_problem(out, 401,
+		"urn:ietf:params:jmap:error:authenticationFail",
+		"Authentication Failed", "detail",
+		"WWW-Authenticate: Basic realm=\"JMAP\"");
+	o_stream_flush(out);
+	data = (const char *)str_data(buf);
+	if (strstr(data, "WWW-Authenticate: Basic realm=\"JMAP\"\r\n"
+		  "Connection: close\r\n\r\n") == NULL) {
+		fprintf(stderr, "extra header not terminated properly:\n%.*s\n",
+			(int)str_len(buf), data);
 		return 1;
 	}
 	o_stream_unref(&out);
