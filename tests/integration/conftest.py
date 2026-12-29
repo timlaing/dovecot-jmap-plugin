@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -199,6 +200,16 @@ class JmapEnv:
         assert wait_port(18091), "disabled JMAP worker did not start"
 
     def close(self):
+        if (
+            self.worker is not None
+            and self.worker.poll() is not None
+            and self.worker.returncode != 0
+        ):
+            log_path = os.path.join(self.root, "worker.log")
+            if os.path.exists(log_path):
+                print(f"JMAP worker exited with {self.worker.returncode}", file=sys.stderr)
+                with open(log_path, encoding="utf-8", errors="replace") as log:
+                    print(log.read()[-4000:], file=sys.stderr)
         for proc in (self.disabled_worker, self.worker, self.sink):
             stop_proc(proc)
         if self.dovecot is not None and self.dovecot.poll() is None:
@@ -223,7 +234,13 @@ def wait_for_socket(path, timeout=10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         if os.path.exists(path):
-            return True
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(0.2)
+                    sock.connect(path)
+                return True
+            except OSError:
+                pass
         time.sleep(0.05)
     return False
 
