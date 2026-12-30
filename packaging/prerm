@@ -5,7 +5,8 @@ set -e
 SERVICE=dovecot-jmap-http.service
 
 if [ "${1:-}" = "remove" ] || [ "${1:-}" = "deconfigure" ]; then
-    if command -v deb-systemd-invoke >/dev/null 2>&1; then
+    if command -v deb-systemd-invoke >/dev/null 2>&1 && \
+       [ -d /run/systemd/system ]; then
         deb-systemd-invoke stop "$SERVICE" >/dev/null
     fi
     if command -v deb-systemd-helper >/dev/null 2>&1; then

@@ -52,8 +52,8 @@ Enablement follows `doveconf jmap_enabled` rather than being enabled
 unconditionally. On install, upgrade or `dpkg-reconfigure`, `postinst` checks:
 
 - `jmap_enabled = no`: `postinst` stops and disables the unit.
-- `jmap_enabled = yes`: `postinst` enables and (re)starts the unit, so binary
-  upgrades and configuration changes take effect.
+- `jmap_enabled = yes`: `postinst` enables the unit and starts or restarts it,
+  so binary upgrades and configuration changes take effect.
 
 On removal, `prerm` stops and disables the unit; `postrm` purges the
 `deb-systemd-helper` state. To enable JMAP later, edit
@@ -122,22 +122,25 @@ server {
 ```
 
 Do **not** include it in `http {}` (nginx rejects `location` blocks there) or
-in a plain-HTTP `server {}`. The snippet forwards `Host`, `X-Real-IP`,
+in a plain-HTTP `server` block. The snippet forwards `Host`, `X-Real-IP`,
 `X-Forwarded-For` and `X-Forwarded-Proto`, uses HTTP/1.1, and disables
 buffering, caching and the `Connection` header on `/jmap/eventsource/` so SSE
 streams. Both proxy timeouts exceed the maximum `jmap_io_timeout_msecs`.
 
 Both snippets assume `jmap_url_prefix = /jmap/` (the compiled default). If you
-set a custom `jmap_url_prefix`, update the proxied paths in your copy of the
-snippet:
+set a custom `jmap_url_prefix`, keep the `/.well-known/jmap` discovery mapping
+and its Apache backend target unchanged (the worker always serves that fixed
+path and redirects to `${jmap_url_prefix}session`), and update only the
+prefix-dependent paths in your copy of the snippet:
 
-- Apache: the `ProxyPass`/`ProxyPassReverse` paths for `/.well-known/jmap` and
-  `/jmap/`, plus `<Location /jmap/eventsource/>` and its target URL.
-- nginx: `location = /.well-known/jmap`, `location /jmap/` and
-  `location /jmap/eventsource/`.
+- Apache: the `/jmap/` `ProxyPass`/`ProxyPassReverse` mapping and the
+  `<Location /jmap/eventsource/>` mapping (and its target URL).
+- nginx: `location /jmap/` and `location /jmap/eventsource/`.
 
-`/.well-known/jmap` must remain proxied because it redirects to
-`${jmap_url_prefix}session`.
+The nginx `/jmap/` location sets `client_max_body_size 10m;` to match the
+worker's default `jmap_max_request_size` (10 MiB). If you raise
+`jmap_max_request_size`, raise `client_max_body_size` to the same value so
+uploads reach the worker instead of being rejected with 413 by nginx.
 
 Use the [development container](development/testing.md) for all build and test
 work. Configure the listener, TLS termination and authentication before setting

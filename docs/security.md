@@ -14,7 +14,8 @@ for the full policy.
   enabled/started by `postinst` only when `doveconf jmap_enabled` reports
   `yes`; `prerm` stops and disables it on removal.
 - Apache and nginx reverse-proxy snippets ship disabled in `conf-available`
-  and `snippets` and never modify active vhosts/server blocks on install.
+  and `snippets` and never modify active virtual hosts or server blocks on
+  install.
   Include them **only** inside a TLS `<VirtualHost>` / `server {}`. Never run
   `a2enconf dovecot-jmap-proxy`: server-scope `ProxyPass` rules with Apache's
   default `ProxyPassInherit On` would propagate to plain-HTTP port-80 vhosts

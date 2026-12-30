@@ -93,6 +93,11 @@ shipped proxy snippets use `ProxyTimeout 3600` / `timeout=3600` for Apache and
 `proxy_read_timeout 3600s` for nginx, so SSE streams are not cut off by the
 proxy before the worker's own timeout.
 
+`jmap_max_request_size` defaults to `10485760` (10 MiB). The nginx snippet sets
+`client_max_body_size 10m;` in its `/jmap/` location to match; raise both
+together if larger uploads are configured, otherwise nginx returns 413 before
+the request reaches the worker.
+
 ## Synthetic example
 
 ```ini

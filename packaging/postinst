@@ -21,14 +21,16 @@ if [ "${1:-}" = "configure" ]; then
             # disabled the unit (deb-systemd-helper enable only acts once).
             deb-systemd-helper reenable "$SERVICE" >/dev/null
         fi
-        if command -v deb-systemd-invoke >/dev/null 2>&1; then
+        if command -v deb-systemd-invoke >/dev/null 2>&1 && \
+           [ -d /run/systemd/system ]; then
             # restart (re)starts an inactive enabled unit and restarts a running
             # one so upgrades and configuration changes take effect; honours
             # policy-rc.d.
             deb-systemd-invoke restart "$SERVICE" >/dev/null
         fi
     else
-        if command -v deb-systemd-invoke >/dev/null 2>&1; then
+        if command -v deb-systemd-invoke >/dev/null 2>&1 && \
+           [ -d /run/systemd/system ]; then
             # Stop first: the worker reads jmap_enabled only at startup.
             deb-systemd-invoke stop "$SERVICE" >/dev/null
         fi

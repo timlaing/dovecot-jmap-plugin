@@ -62,8 +62,8 @@ the reverse proxy, never both.
   `uploadUrl`, `eventSourceUrl`, `state` and `username`.
 - `GET /jmap/eventsource/{accountId}` -> bounded Server-Sent Events stream
   emitting `state` events for the authenticated account (RFC 8620 §7.3). The
-  shipped proxy snippets disable response buffering/caching on this route so
-  events arrive without proxy-side delays.
+  shipped proxy snippets disable response buffering and caching on this route
+  so events arrive without proxy-side delays.
 
 Account IDs are opaque, stable hashes of the canonical userdb username; no
 filesystem paths are exposed. Server-wide capabilities are kept separate from

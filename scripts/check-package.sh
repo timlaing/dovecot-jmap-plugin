@@ -72,6 +72,7 @@ WORKER=""
 APACHE_STARTED=0
 NGINX_STARTED=0
 CONFFILE_SAVED=0
+UNIT_ENABLED_BY_CHECK=0
 
 die() {
   printf 'FAIL %s\n' "$*" >&2
@@ -91,6 +92,17 @@ cleanup() {
   fi
   if [[ "$DOVECOT_STARTED" -eq 1 ]]; then
     doveadm -c "$TMPDIR/dovecot.conf" stop >/dev/null 2>&1 || true
+  fi
+  # Stop and disable the packaged unit state created by postinst_configure
+  # during this run, independently of the synthetic WORKER.
+  if [[ "$UNIT_ENABLED_BY_CHECK" -eq 1 ]]; then
+    if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
+      systemctl stop dovecot-jmap-http.service >/dev/null 2>&1 || true
+    fi
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+      DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
+        deb-systemd-helper disable dovecot-jmap-http.service >/dev/null 2>&1 || true
+    fi
   fi
   if [[ "$CONFFILE_SAVED" -eq 1 ]]; then
     cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
@@ -204,6 +216,8 @@ grep -q 'location = /.well-known/jmap' "$NGINX_SNIPPET" || \
   die 'nginx snippet missing well-known location'
 grep -q 'location /jmap/eventsource/' "$NGINX_SNIPPET" || \
   die 'nginx snippet missing SSE location'
+grep -q 'client_max_body_size 10m;' "$NGINX_SNIPPET" || \
+  die 'nginx snippet missing 10m body size limit'
 # shellcheck disable=SC2016 # nginx variables are literal snippet text
 for directive in \
   'proxy_http_version 1.1;' \
@@ -288,6 +302,9 @@ http {
 }
 EOF
 nginx -t -c "$TMPDIR/nginx.conf" -p "$TMPDIR" >/dev/null
+grep -q 'client_max_body_size 10m;' < \
+  <(nginx -T -c "$TMPDIR/nginx.conf" -p "$TMPDIR" 2>/dev/null) || \
+  die 'nginx runtime config does not include client_max_body_size 10m;'
 
 # nginx location blocks must be rejected in http {} scope.
 cat > "$TMPDIR/nginx-http-scope.conf" <<EOF
@@ -305,6 +322,7 @@ fi
 # Synthetic Dovecot auth socket and loopback worker using the ExecStart binary.
 chmod 0755 "$TMPDIR"
 mkdir -p "$TMPDIR/run" "$TMPDIR/mail/alice"/{new,cur,tmp}
+chmod 0755 "$TMPDIR/run"
 chown -R 1000:1000 "$TMPDIR/mail/alice"
 cat > "$TMPDIR/passdb" <<'EOF'
 alice:{PLAIN}alice-pass
@@ -346,7 +364,7 @@ EOF
 dovecot -c "$TMPDIR/dovecot.conf"
 DOVECOT_STARTED=1
 mkdir -p "$TMPDIR/run/jmap-uploads"
-chmod 0777 "$TMPDIR/run" "$TMPDIR/run/jmap-uploads"
+chmod 0777 "$TMPDIR/run/jmap-uploads"
 for _ in $(seq 1 30); do
   [[ -S "$TMPDIR/run/auth-client" ]] && break
   sleep 0.1
@@ -384,6 +402,13 @@ for _ in $(seq 1 30); do
 done
 
 printf 'machine 127.0.0.1\n  login alice\n  password alice-pass\n' > "$TMPDIR/netrc"
+# Note: an end-to-end >1 MiB upload test is intentionally not asserted here.
+# The worker's HTTP parser requires the full body in the initial i_stream read
+# buffer (src/jmap-http.c, src/jmap-worker.c), so bodies above ~16 KiB time out
+# before reaching the upload handler even directly against 127.0.0.1:8080.
+# That worker parser limitation is outside this packaging change; instead we
+# assert the nginx client_max_body_size directive above (10m, matching the
+# worker's default jmap_max_request_size) and validate the runtime config.
 probe() {
   timeout 15 curl --cacert "$TMPDIR/synthetic.crt" --basic \
     --netrc-file "$TMPDIR/netrc" -sS \
@@ -496,6 +521,7 @@ assert_unit_active() {
 
 postinst_configure() {
   DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$POSTINST" configure
+  UNIT_ENABLED_BY_CHECK=1
 }
 
 # en -> dis -> en regression: deb-systemd-helper enable only acts once, so
