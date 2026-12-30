@@ -1,8 +1,9 @@
-name-template: "dovecot-jmap-plugin $RESOLVED_VERSION"
-tag-template: "$RESOLVED_VERSION"
+name-template: "$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"
 # Release Drafter v8 category schema. Published versions use CalVer YYYY.MM.N
-# validated by .github/workflows/release.yml; semver-increment only selects
-# draft category ordering and never publishes a release.
+# with tag vYYYY.MM.N, validated by .github/workflows/release.yml;
+# semver-increment only selects draft category ordering and never publishes
+# a release.
 categories:
   - title: "Breaking changes"
     semver-increment: major
@@ -38,4 +39,4 @@ template: |
 
   $CHANGES
 
-  **Full changelog**: https://github.com/timlaing/dovecot-jmap-plugin/compare/$PREVIOUS_TAG...$RESOLVED_VERSION
+  **Full changelog**: https://github.com/timlaing/dovecot-jmap-plugin/compare/$PREVIOUS_TAG...v$RESOLVED_VERSION

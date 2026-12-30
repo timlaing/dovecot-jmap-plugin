@@ -1,7 +1,8 @@
 # Releasing
 
 Releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month)
-and are published only with owner authorization.
+as the release name and `vYYYY.MM.N` as the tag, and are published only with
+owner authorization.
 
 1. Confirm all roadmap items for the milestone are merged and
    [quality gates](https://github.com/timlaing/dovecot-jmap-plugin/blob/main/codecov.yml)
@@ -13,7 +14,8 @@ and are published only with owner authorization.
    module/binary paths, `dovecot-core (>= 2.4.2)`, the conffiles entry and
    that edits to `/etc/dovecot/conf.d/95-jmap.conf` survive an upgrade.
 4. Run `.github/workflows/release.yml` via `workflow_dispatch` with a CalVer
-   `version` (`YYYY.MM.N`, validated by the workflow) and `publish: false`.
+   `version` (`vYYYY.MM.N`, validated by the workflow; packages and release
+   names use `YYYY.MM.N`) and `publish: false`.
    It builds and lints native `.deb` packages for `amd64` and `arm64` in a
    matrix, attests each artifact with build provenance, and creates/updates a
    single draft release containing both packages while verifying it remains a
