@@ -68,6 +68,7 @@ bool jmap_cors_origin_is_valid(const char *origin)
 		memcpy(literal, host + 1, host_len);
 		literal[host_len] = '\0';
 		if (strchr(literal, '%') != NULL ||
+		    strchr(literal, '.') != NULL ||
 		    net_addr2ip(literal, &ip) != 0 || ip.family != AF_INET6 ||
 		    strcmp(literal, net_ip2addr(&ip)) != 0)
 			return FALSE;

@@ -50,6 +50,8 @@ for bad_origin in \
   'http://client.example.invalid' \
   'https://client.example.invalid/path' \
   'https://[fe80::1%eth0]' \
+  'https://[::ffff:192.0.2.1]' \
+  'https://[::192.0.2.1]' \
   'https://[0:0:0:0:0:0:0:1]' \
   'https://[::1/' \
   'https://client.example.invalid,https://other.example.invalid,https://third.example.invalid,https://fourth.example.invalid,https://fifth.example.invalid,https://sixth.example.invalid,https://seventh.example.invalid,https://eighth.example.invalid,https://ninth.example.invalid,https://tenth.example.invalid,https://eleventh.example.invalid,https://twelfth.example.invalid,https://thirteenth.example.invalid,https://fourteenth.example.invalid,https://fifteenth.example.invalid,https://sixteenth.example.invalid,https://seventeenth.example.invalid'

@@ -7,7 +7,7 @@ import json
 import socket
 import time
 
-from conftest import _send_raw, http_request
+from conftest import _send_raw, http_request, wait_port
 
 ALLOWED = "https://client.example.invalid"
 ALLOWED_PORT = "https://app.example.invalid:8443"
@@ -265,3 +265,37 @@ def test_accept_limit_503_doc_exception(env):
     finally:
         for sock in sockets:
             sock.close()
+
+
+def test_ambiguous_origin_across_reads_fails_closed(env):
+    # First TCP segment carries an allowed Origin; a second segment adds a
+    # conflicting Origin plus a malformed header. Pre-parse fallback must
+    # re-scan received bytes and emit no CORS headers.
+    with socket.create_connection(("127.0.0.1", 18090), timeout=10) as sock:
+        sock.sendall(f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED}\r\n".encode())
+        time.sleep(0.05)
+        sock.sendall(f"Origin: {DISALLOWED}\r\nBad Name: x\r\n\r\n".encode())
+        chunks = []
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+    assert b"HTTP/1.1 400" in raw
+    assert not _has_cors(_raw_headers(raw))
+
+
+def test_malformed_header_blocks_no_use_after_free(env):
+    # AddressSanitizer regression: JMAP_HTTP_ERROR destroys conn and its pool
+    # before exiting conn_input; no write may follow conn_destroy().
+    for payload in (
+        f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED}\r\nBad Name: x\r\n\r\n",
+        "GET /jmap/session HTTP/1.1\r\nX-Invalid Name: v\r\n\r\n",
+        "GET /jmap/session HTTP/1.1\r\n" + "X-H: v\r\n" * 70 + "\r\n",
+        "POST /jmap/ HTTP/1.1\r\nContent-Length: 5000\r\n\r\n",
+    ):
+        raw = _send_raw(18090, payload)
+        assert b"HTTP/1.1 400" in raw or b"HTTP/1.1 413" in raw
+    assert env.worker.poll() is None
+    assert wait_port(18090)

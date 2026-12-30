@@ -284,6 +284,8 @@ int main(void)
 		{ "jmap_cors_origins", "https://[::1]:0", FALSE },
 		{ "jmap_cors_origins", "https://[::1]:65536", FALSE },
 		{ "jmap_cors_origins", "https://[::1]/path", FALSE },
+		{ "jmap_cors_origins", "https://[::ffff:192.0.2.1]", FALSE },
+		{ "jmap_cors_origins", "https://[::192.0.2.1]", FALSE },
 		{ "jmap_cors_origins", "*", FALSE },
 		{ "jmap_cors_origins", "https://*.example.invalid", FALSE },
 		{ "jmap_cors_origins", "https://client.example.invalid,*", FALSE },

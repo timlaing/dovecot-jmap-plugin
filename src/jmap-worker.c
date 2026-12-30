@@ -427,12 +427,25 @@ static bool conn_start_auth(struct jmap_conn *conn)
 	return TRUE;
 }
 
+static void conn_update_cors_origin(struct jmap_conn *conn, const char *data,
+				    size_t size)
+{
+	const char *origin = NULL;
+
+	conn->cors_origin = NULL;
+	if (jmap_http_extract_allowed_origin(data, size,
+					     worker.settings->jmap_cors_origins,
+					     &origin))
+		conn->cors_origin = p_strdup(conn->pool, origin);
+}
+
 static void conn_input(struct jmap_conn *conn)
 {
 	const char *data;
 	size_t size, total;
 	const char *error = NULL;
 	enum jmap_http_parse_result result;
+	bool parse_error = FALSE;
 
 	timeout_reset(conn->timeout);
 	if (i_stream_read(conn->input) < 0) {
@@ -447,14 +460,7 @@ static void conn_input(struct jmap_conn *conn)
 	}
 	/* Best-effort Origin lookup so early parse/timeout errors are readable
 	   by allowlisted browser clients. Parsed headers remain authoritative. */
-	if (conn->cors_origin == NULL) {
-		const char *origin = NULL;
-
-		if (jmap_http_extract_allowed_origin(
-				data, size,
-				worker.settings->jmap_cors_origins, &origin))
-			conn->cors_origin = p_strdup(conn->pool, origin);
-	}
+	conn_update_cors_origin(conn, data, size);
 	if (size > worker.settings->jmap_max_request_size +
 	    JMAP_HTTP_MAX_REQUEST_LINE +
 	    JMAP_HTTP_MAX_HEADERS * JMAP_HTTP_MAX_HEADER_LINE) {
@@ -473,12 +479,17 @@ static void conn_input(struct jmap_conn *conn)
 			const char *msg = p_strdup(conn->pool, error);
 			bool limit = strstr(msg, "limit") != NULL ||
 				strstr(msg, "too long") != NULL;
+
+			/* Re-scan full received bytes; a cached value from a
+			   partial read may predate a second Origin header. */
+			conn_update_cors_origin(conn, data, size);
 			conn_send_problem(conn, limit ? 413 : 400,
 				limit ? "urn:ietf:params:jmap:error:limit" :
 					"urn:ietf:params:jmap:error:invalidRequest",
 				limit ? "Request Too Large" : "Invalid Request",
 				msg, NULL);
 			conn_destroy(conn);
+			parse_error = TRUE;
 		} else if (result == JMAP_HTTP_OK) {
 			const char *origin;
 
@@ -533,12 +544,15 @@ static void conn_input(struct jmap_conn *conn)
 				conn_destroy(conn);
 			}
 		}
-		if (result != JMAP_HTTP_OK) {
+		if (result == JMAP_HTTP_INCOMPLETE) {
 			/* Parsed strings live in the T_BEGIN frame; clear them so
-			   timeout/deadline audit never reads freed memory. */
+			   timeout/deadline audit never reads freed memory. The
+			   connection is still alive only on this path. */
 			memset(&conn->req, 0, sizeof(conn->req));
 		}
 	} T_END;
+	if (parse_error)
+		return; /* conn_destroy() already freed conn and its pool */
 }
 
 static void conn_deadline_cb(struct jmap_conn *conn)

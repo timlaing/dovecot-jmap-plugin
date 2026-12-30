@@ -253,7 +253,7 @@ bool jmap_http_extract_allowed_origin(const char *data, size_t size,
 {
 	static const char name[] = "Origin:";
 	size_t pos = 0, lines = 0, limit;
-	bool found = FALSE;
+	bool seen_origin = FALSE, found = FALSE;
 
 	*origin_r = NULL;
 	if (cors_origins == NULL || cors_origins[0] == '\0' || data == NULL)
@@ -278,10 +278,11 @@ bool jmap_http_extract_allowed_origin(const char *data, size_t size,
 		    strncasecmp(line, name, sizeof(name) - 1) == 0) {
 			const char *origin;
 
-			if (found) {
+			if (seen_origin || nl == NULL) {
 				*origin_r = NULL;
-				return FALSE; /* ambiguous Origin headers */
+				return FALSE; /* ambiguous or incomplete Origin */
 			}
+			seen_origin = TRUE;
 			value_start = sizeof(name) - 1;
 			while (value_start < len && (line[value_start] == ' ' ||
 						    line[value_start] == '\t'))

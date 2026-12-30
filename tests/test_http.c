@@ -312,6 +312,11 @@ static int test_extract_allowed_origin(void)
 		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n"
 		  "Origin: https://evil.example.invalid\r\n",
 		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://evil.example.invalid\r\n"
+		  "Origin: https://client.example.invalid\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid",
+		  list, FALSE, NULL },
 		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n"
 		  "Bad: a\x01b\r\n",
 		  list, FALSE, NULL },
