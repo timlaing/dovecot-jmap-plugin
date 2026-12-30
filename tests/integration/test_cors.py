@@ -7,7 +7,7 @@ import json
 import socket
 import time
 
-from conftest import http_request
+from conftest import _send_raw, http_request
 
 ALLOWED = "https://client.example.invalid"
 ALLOWED_PORT = "https://app.example.invalid:8443"
@@ -25,28 +25,6 @@ def _header(headers, name):
 
 def _has_cors(headers):
     return any(key.lower().startswith("access-control-") for key in headers)
-
-
-def _send_raw(port, data, pause=0.0):
-    if isinstance(data, str):
-        data = data.encode()
-    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
-        try:
-            sock.sendall(data)
-        except OSError:
-            pass
-        if pause > 0:
-            time.sleep(pause)
-        chunks = []
-        while True:
-            try:
-                chunk = sock.recv(65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            chunks.append(chunk)
-        return b"".join(chunks)
 
 
 def _raw_headers(raw):

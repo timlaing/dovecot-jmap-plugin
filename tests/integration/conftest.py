@@ -109,6 +109,29 @@ def http_request(
         return exc.code, dict(exc.headers), exc.read().decode()
 
 
+def _send_raw(port, data, pause=0.0):
+    """Send raw bytes on a synthetic worker port and collect the response."""
+    if isinstance(data, str):
+        data = data.encode()
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
+        try:
+            sock.sendall(data)
+        except OSError:
+            pass
+        if pause > 0:
+            time.sleep(pause)
+        chunks = []
+        while True:
+            try:
+                chunk = sock.recv(65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+
 def wait_port(port, timeout=10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:

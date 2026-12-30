@@ -7,27 +7,7 @@ import base64
 import socket
 import time
 
-
-def _send_raw(port, data, pause=0.0):
-    if isinstance(data, str):
-        data = data.encode()
-    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
-        try:
-            sock.sendall(data)
-        except OSError:
-            pass
-        if pause > 0:
-            time.sleep(pause)
-        chunks = []
-        while True:
-            try:
-                chunk = sock.recv(65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            chunks.append(chunk)
-        return b"".join(chunks)
+from conftest import _send_raw
 
 
 def _auth():
