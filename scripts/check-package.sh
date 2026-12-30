@@ -28,7 +28,9 @@ snapshot_web_server_state() {
   : > "$target"
   for pkg in "${WEB_SERVER_PACKAGES[@]}"; do
     status="$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)"
-    printf 'pkg:%s=%s\n' "$pkg" "$status" >> "$target"
+    # dpkg may report empty status for a package absent from the cache before
+    # the first install and "not-installed" afterwards; both mean uninstalled.
+    printf 'pkg:%s=%s\n' "$pkg" "${status:-not-installed}" >> "$target"
   done
   for dir in "${WEB_SERVER_ACTIVE_DIRS[@]}"; do
     if [[ -d "$dir" ]]; then
