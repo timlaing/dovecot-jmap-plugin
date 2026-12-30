@@ -18,6 +18,10 @@
 #define JMAP_HTTP_MAX_HEADER_NAME 128U
 #define JMAP_HTTP_MAX_HEADER_VALUE 4096U
 
+#define JMAP_CORS_ALLOW_METHODS "GET, POST, OPTIONS"
+#define JMAP_CORS_ALLOW_HEADERS "Authorization, Content-Type"
+#define JMAP_CORS_MAX_AGE_SECS 600U
+
 struct jmap_http_header {
 	const char *name;
 	const char *value;
@@ -47,13 +51,19 @@ jmap_http_parse(const char *data, size_t size, size_t max_body_size,
 const char *jmap_http_find_header(const struct jmap_http_request *req,
 				  const char *name);
 
+/* Only /.well-known/jmap and paths under url_prefix are preflight targets. */
+bool jmap_cors_preflight_target(const char *target, const char *url_prefix);
+
+/* cors_origin must be NULL or an exact validated HTTPS origin; the response
+   builder re-validates before emitting any Access-Control-* header. */
 void jmap_http_write_response(struct ostream *output, unsigned int status,
 			      const char *reason, const char *content_type,
 			      const char *body, size_t body_len,
-			      const char *extra_headers);
+			      const char *extra_headers, const char *cors_origin);
 
 void jmap_http_write_problem(struct ostream *output, unsigned int status,
 			     const char *type, const char *title,
-			     const char *detail, const char *extra_headers);
+			     const char *detail, const char *extra_headers,
+			     const char *cors_origin);
 
 #endif

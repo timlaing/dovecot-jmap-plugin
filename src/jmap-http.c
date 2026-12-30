@@ -8,6 +8,8 @@
 #include "str.h"
 #include "json-generator.h"
 #include "jmap-http.h"
+#include "jmap-session.h"
+#include "jmap-settings.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -95,7 +97,7 @@ jmap_http_parse(const char *data, size_t size, size_t max_body_size,
 		version = t_strndup(sp2 + 1, (size_t)(line_end - sp2 - 1));
 	}
 	if (strcmp(method, "GET") != 0 && strcmp(method, "POST") != 0 &&
-	    strcmp(method, "HEAD") != 0) {
+	    strcmp(method, "HEAD") != 0 && strcmp(method, "OPTIONS") != 0) {
 		*error_r = "unsupported HTTP method";
 		return JMAP_HTTP_ERROR;
 	}
@@ -231,10 +233,23 @@ const char *jmap_http_find_header(const struct jmap_http_request *req,
 	return NULL;
 }
 
+bool jmap_cors_preflight_target(const char *target, const char *url_prefix)
+{
+	const char *query = strchr(target, '?');
+	const char *path = query == NULL ? target :
+		t_strndup(target, (size_t)(query - target));
+	size_t prefix_len;
+
+	if (strcmp(path, JMAP_WELL_KNOWN_PATH) == 0)
+		return TRUE;
+	prefix_len = strlen(url_prefix);
+	return strncmp(path, url_prefix, prefix_len) == 0;
+}
+
 void jmap_http_write_response(struct ostream *output, unsigned int status,
 			      const char *reason, const char *content_type,
 			      const char *body, size_t body_len,
-			      const char *extra_headers)
+			      const char *extra_headers, const char *cors_origin)
 {
 	string_t *hdr = t_str_new(512);
 
@@ -244,6 +259,12 @@ void jmap_http_write_response(struct ostream *output, unsigned int status,
 	str_printfa(hdr, "\r\nContent-Length: %zu\r\n", body_len);
 	str_append(hdr, "Cache-Control: no-store\r\n");
 	str_append(hdr, "X-Content-Type-Options: nosniff\r\n");
+	str_append(hdr, "Vary: Origin\r\n");
+	if (jmap_cors_origin_is_valid(cors_origin)) {
+		str_printfa(hdr, "Access-Control-Allow-Origin: %s\r\n"
+			    "Access-Control-Allow-Credentials: true\r\n",
+			    cors_origin);
+	}
 	if (extra_headers != NULL && extra_headers[0] != '\0') {
 		str_append(hdr, extra_headers);
 		if (hdr->used < 2 || str_data(hdr)[hdr->used - 2] != '\r' ||
@@ -259,7 +280,8 @@ void jmap_http_write_response(struct ostream *output, unsigned int status,
 
 void jmap_http_write_problem(struct ostream *output, unsigned int status,
 			     const char *type, const char *title,
-			     const char *detail, const char *extra_headers)
+			     const char *detail, const char *extra_headers,
+			     const char *cors_origin)
 {
 	string_t *body = t_str_new(512);
 
@@ -273,5 +295,5 @@ void jmap_http_write_problem(struct ostream *output, unsigned int status,
 	jmap_http_write_response(output, status, title,
 				 "application/problem+json; charset=utf-8",
 				 (const char *)str_data(body), str_len(body),
-				 extra_headers);
+				 extra_headers, cors_origin);
 }

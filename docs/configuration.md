@@ -26,9 +26,42 @@ worker refuses to serve requests unless `jmap_enabled = yes` is set explicitly.
 | `jmap_io_timeout_msecs`        | uint    | `30000`        | `1000`..`300000`                                                                                        | HTTP read/write timeout                                          |
 | `jmap_audit_log`               | bool    | `yes`          | `yes` / `no`                                                                                            | Structured audit logging                                         |
 | `jmap_allow_plain_auth`        | bool    | `no`           | `yes` / `no`                                                                                            | Permit non-loopback listener only behind trusted TLS termination |
+| `jmap_cors_origins`            | string  | `""`           | empty or <= 16 comma-separated exact HTTPS origins                                                      | Browser CORS allowlist; empty disables CORS (fail closed)        |
 
 Invalid values are rejected at configuration load time by `doveconf`, before
 the worker starts.
+
+## CORS origin allowlist (`jmap_cors_origins`)
+
+CORS is disabled by default (`jmap_cors_origins = ""`): the worker emits no
+`Access-Control-*` headers and rejects `OPTIONS` preflight. To allow a
+browser-based client on another origin, set a comma-separated list of exact
+lowercase HTTPS origins (scheme, host and optional port, no path, query,
+fragment, userinfo or wildcard), for example:
+
+```ini
+jmap_cors_origins = https://client.example.invalid, https://app.example.invalid:8443
+```
+
+Limits: at most 16 origins, 267 bytes per origin and 4096 bytes for the whole
+value; duplicates and wildcards (`*`, `https://*.example.invalid`) are rejected.
+Only an exact `Origin` header match is accepted; `http://` origins are rejected,
+and browsers send lowercase canonical origins (a configured port must therefore
+match what the browser sends, e.g. omit `:443`).
+
+When configured, an allowed-origin `OPTIONS` preflight for `/.well-known/jmap`
+or `/jmap/*` returns `204 No Content` with `Access-Control-Allow-Origin:
+<origin>`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`,
+`Access-Control-Allow-Headers: Authorization, Content-Type`,
+`Access-Control-Allow-Credentials: true`, `Access-Control-Max-Age: 600` and
+`Vary: Origin`. All responses for allowed origins (including 401, 400, 429,
+503 and SSE) carry `Vary: Origin`, `Access-Control-Allow-Origin` and
+`Access-Control-Allow-Credentials`. Disallowed or missing origins receive no
+`Access-Control-*` headers and preflight fails with 405.
+
+Proxy-level CORS must not duplicate or conflict with worker-level CORS: enable
+CORS in one place only, so a proxy cannot append a second `Access-Control-*`
+header set or reflect origins the worker rejected.
 
 ## Synthetic example
 

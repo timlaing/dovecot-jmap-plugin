@@ -51,6 +51,7 @@ struct jmap_conn {
 	struct timeout *timeout;
 	struct timeout *deadline;
 	const char *request_id;
+	const char *cors_origin;
 	char *account_id;
 	string_t *buf;
 	struct jmap_http_request req;
@@ -190,7 +191,7 @@ static void conn_send_problem(struct jmap_conn *conn, unsigned int status,
 			      const char *detail, const char *extra_headers)
 {
 	jmap_http_write_problem(conn->output, status, type, title, detail,
-				extra_headers);
+				extra_headers, conn->cors_origin);
 	jmap_audit(worker.settings, conn->request_id == NULL ? "-" :
 		   conn->request_id, conn->req.method == NULL ? "-" :
 		   conn->req.method, "http", "error", status, 0);
@@ -303,7 +304,7 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 			"urn:ietf:params:jmap:error:authorizationFail",
 			"Authorization Failed",
 			"Unable to initialize storage for the authenticated account",
-			NULL);
+			NULL, conn->cors_origin);
 		i_info("jmap audit outcome=storage_init_failed status=403");
 #ifdef JMAP_GCOV_CHILD
 		/* LCOV_EXCL_START */
@@ -326,6 +327,7 @@ static void conn_fork_and_handle(struct jmap_conn *conn,
 		ctx.state_dir = worker.mss->state_dir != NULL &&
 			worker.mss->state_dir[0] != '\0' ?
 			worker.mss->state_dir : worker.mss->base_dir;
+		ctx.cors_origin = conn->cors_origin;
 		jmap_worker_handle(&ctx);
 	}
 	mail_user_unref(&mail_user);
@@ -468,6 +470,8 @@ static void conn_input(struct jmap_conn *conn)
 				msg, NULL);
 			conn_destroy(conn);
 		} else if (result == JMAP_HTTP_OK) {
+			const char *origin;
+
 			i_stream_skip(conn->input, total);
 			guid_128_t req_guid;
 			guid_128_generate(req_guid);
@@ -476,12 +480,37 @@ static void conn_input(struct jmap_conn *conn)
 			conn_persist_request(conn);
 			conn->req_ready = TRUE;
 			io_remove(&conn->io);
-			if (strcmp(conn->req.method, "POST") != 0 &&
-			    strcmp(conn->req.method, "GET") != 0 &&
-			    strcmp(conn->req.method, "HEAD") != 0) {
-				conn_send_problem(conn, 405,
-					"urn:ietf:params:jmap:error:invalidRequest",
-					"Method Not Allowed", NULL, NULL);
+			origin = jmap_http_find_header(&conn->req, "Origin");
+			if (jmap_cors_origin_allowed(
+					worker.settings->jmap_cors_origins,
+					origin))
+				conn->cors_origin = p_strdup(conn->pool, origin);
+			if (strcmp(conn->req.method, "OPTIONS") == 0) {
+				if (conn->cors_origin == NULL ||
+				    !jmap_cors_preflight_target(
+					    conn->req.target,
+					    worker.settings->jmap_url_prefix)) {
+					conn_send_problem(conn, 405,
+						"urn:ietf:params:jmap:error:invalidRequest",
+						"Method Not Allowed", NULL, NULL);
+				} else {
+					string_t *preflight = t_str_new(256);
+					str_printfa(preflight,
+						"Access-Control-Allow-Methods: %s\r\n"
+						"Access-Control-Allow-Headers: %s\r\n"
+						"Access-Control-Max-Age: %u\r\n",
+						JMAP_CORS_ALLOW_METHODS,
+						JMAP_CORS_ALLOW_HEADERS,
+						JMAP_CORS_MAX_AGE_SECS);
+					jmap_http_write_response(conn->output,
+						204, "No Content",
+						"text/plain; charset=utf-8", "", 0,
+						str_c(preflight),
+						conn->cors_origin);
+					jmap_audit(worker.settings,
+						conn->request_id, "OPTIONS",
+						"preflight", "ok", 204, 0);
+				}
 				conn_destroy(conn);
 			} else if (!worker.settings->jmap_enabled) {
 				conn_send_problem(conn, 503,
@@ -545,7 +574,8 @@ static void accept_connections(void *context ATTR_UNUSED)
 			out = o_stream_create_fd_autoclose(&out_fd, 4096);
 			jmap_http_write_problem(out, 503,
 				"urn:ietf:params:jmap:error:limit",
-				"Too Many Requests", "Concurrency limit reached", NULL);
+				"Too Many Requests", "Concurrency limit reached",
+				NULL, NULL);
 			o_stream_unref(&out);
 			i_stream_unref(&in);
 			continue;

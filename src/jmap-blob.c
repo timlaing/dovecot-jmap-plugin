@@ -303,14 +303,14 @@ void jmap_download_handle(struct jmap_request_context *ctx,
 
 	if (strncmp(path, dl_prefix, strlen(dl_prefix)) != 0) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Unknown download path", NULL);
+			"Unknown download path", NULL, ctx->cors_origin);
 		return;
 	}
 	path += strlen(dl_prefix);
 	slash = strchr(path, '/');
 	if (slash == NULL) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Invalid download URL", NULL);
+			"Invalid download URL", NULL, ctx->cors_origin);
 		return;
 	}
 	account_id = t_strndup(path, (size_t)(slash - path));
@@ -318,7 +318,7 @@ void jmap_download_handle(struct jmap_request_context *ctx,
 	slash = strchr(path, '/');
 	if (slash == NULL) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Invalid download URL", NULL);
+			"Invalid download URL", NULL, ctx->cors_origin);
 		return;
 	}
 	blob_id = t_strndup(path, (size_t)(slash - path));
@@ -326,7 +326,7 @@ void jmap_download_handle(struct jmap_request_context *ctx,
 	if (strcmp(account_id, jmap_account_id(ctx->identity->username)) != 0 ||
 	    !jmap_blob_id_is_valid(blob_id) || !jmap_name_is_safe(name)) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Blob not found in authenticated account", NULL);
+			"Blob not found in authenticated account", NULL, ctx->cors_origin);
 		return;
 	}
 	accept = query == NULL ? NULL : strstr(query, "accept=");
@@ -340,7 +340,7 @@ void jmap_download_handle(struct jmap_request_context *ctx,
 			(size_t)ctx->settings->jmap_max_request_size, &size);
 		if (buf == NULL) {
 			jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-				"Blob not found or expired", NULL);
+				"Blob not found or expired", NULL, ctx->cors_origin);
 			return;
 		}
 		data = buf;
@@ -348,7 +348,7 @@ void jmap_download_handle(struct jmap_request_context *ctx,
 		   jmap_blob_read_message(ctx->mail_user, blob_id,
 					  &data, &size) < 0) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Blob not found in authenticated account", NULL);
+			"Blob not found in authenticated account", NULL, ctx->cors_origin);
 		return;
 	}
 	str_printfa(headers, "Content-Disposition: attachment; filename=\"%s\"\r\n",
@@ -356,7 +356,8 @@ void jmap_download_handle(struct jmap_request_context *ctx,
 	jmap_http_write_response(ctx->output, 200, "OK",
 		accept == NULL ? "application/octet-stream" :
 			"application/octet-stream; charset=utf-8",
-		data == NULL ? "" : data, size, str_c(headers));
+		data == NULL ? "" : data, size, str_c(headers),
+		ctx->cors_origin);
 	jmap_audit(ctx->settings, ctx->request_id, ctx->req->method,
 		   "download", "ok", 200, 0);
 }
@@ -375,7 +376,7 @@ void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
 
 	if (strncmp(path, up_prefix, strlen(up_prefix)) != 0) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Unknown upload path", NULL);
+			"Unknown upload path", NULL, ctx->cors_origin);
 		return;
 	}
 	account_id = path + strlen(up_prefix);
@@ -386,20 +387,20 @@ void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
 	}
 	if (strcmp(account_id, jmap_account_id(ctx->identity->username)) != 0) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Unknown account", NULL);
+			"Unknown account", NULL, ctx->cors_origin);
 		return;
 	}
 	size = ctx->req->body_len;
 	if (size == 0 || size > ctx->settings->jmap_max_request_size) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_LIMIT,
-			"Upload body exceeds configured bounds", NULL);
+			"Upload body exceeds configured bounds", NULL, ctx->cors_origin);
 		return;
 	}
 	dir = jmap_upload_dir(ctx, account_id);
 	jmap_upload_expire(dir, ioloop_time);
 	if (mkdir(dir, 0700) < 0 && errno != EEXIST) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
-			"Unable to prepare upload storage", NULL);
+			"Unable to prepare upload storage", NULL, ctx->cors_origin);
 		return;
 	}
 	str_append(input, account_id);
@@ -410,7 +411,7 @@ void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
 	file = t_strconcat(dir, "/", blob_id, NULL);
 	if (jmap_write_file(file, ctx->req->body, size) < 0) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
-			"Unable to store upload", NULL);
+			"Unable to store upload", NULL, ctx->cors_origin);
 		return;
 	}
 	query_str = jmap_http_find_header(ctx->req, "Content-Type");
@@ -419,7 +420,7 @@ void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
 	if (!json_tree_create_object(&root)) {
 		(void)unlink(file);
 		jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
-			"Unable to build upload response", NULL);
+			"Unable to build upload response", NULL, ctx->cors_origin);
 		return;
 	}
 	tree = json_tree_node_get_tree(root);
@@ -431,7 +432,7 @@ void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
 		const char *text = jmap_json_to_text(tree);
 		jmap_http_write_response(ctx->output, 201, "Created",
 			"application/json; charset=utf-8", text, strlen(text),
-			NULL);
+			NULL, ctx->cors_origin);
 		jmap_audit(ctx->settings, ctx->request_id, ctx->req->method,
 			   "upload", "ok", 201, 0);
 	}

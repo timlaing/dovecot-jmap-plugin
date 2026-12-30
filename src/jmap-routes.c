@@ -30,13 +30,15 @@ static void jmap_route_audit(struct jmap_request_context *ctx,
 		   route, status < 400 ? "ok" : "error", status, 0);
 }
 
-static void jmap_send_json(struct ostream *output, unsigned int status,
-			   const char *reason, struct json_tree *tree)
+static void jmap_send_json(struct jmap_request_context *ctx,
+			   unsigned int status, const char *reason,
+			   struct json_tree *tree)
 {
 	const char *text = jmap_json_to_text(tree);
 
-	jmap_http_write_response(output, status, reason,
-		"application/json; charset=utf-8", text, strlen(text), NULL);
+	jmap_http_write_response(ctx->output, status, reason,
+		"application/json; charset=utf-8", text, strlen(text), NULL,
+		ctx->cors_origin);
 }
 
 static void jmap_handle_eventsource(struct jmap_request_context *ctx,
@@ -52,7 +54,7 @@ static void jmap_handle_eventsource(struct jmap_request_context *ctx,
 
 	if (strcmp(path, expected) != 0) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"Unknown event stream account", NULL);
+			"Unknown event stream account", NULL, ctx->cors_origin);
 		return;
 	}
 	str_append(headers, "Cache-Control: no-cache\r\n");
@@ -61,7 +63,7 @@ static void jmap_handle_eventsource(struct jmap_request_context *ctx,
 		    state);
 	jmap_http_write_response(ctx->output, 200, "OK",
 		"text/event-stream; charset=utf-8", str_c(body), str_len(body),
-		str_c(headers));
+		str_c(headers), ctx->cors_origin);
 	jmap_route_audit(ctx, 200, "eventsource");
 }
 
@@ -88,7 +90,8 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 		string_t *headers = t_str_new(128);
 		str_printfa(headers, "Location: %s\r\n", session_path);
 		jmap_http_write_response(ctx->output, 302, "Found",
-			"text/plain; charset=utf-8", "", 0, str_c(headers));
+			"text/plain; charset=utf-8", "", 0, str_c(headers),
+			ctx->cors_origin);
 		jmap_route_audit(ctx, 302, "well-known");
 	} else if (strcmp(ctx->req->method, "GET") == 0 &&
 		   strcmp(path, session_path) == 0) {
@@ -96,11 +99,12 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 			ctx->identity->username);
 		if (tree == NULL) {
 			jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
-				"Unable to build session object", NULL);
+				"Unable to build session object", NULL,
+				ctx->cors_origin);
 			return;
 		}
 		jmap_route_audit(ctx, 200, "session");
-		jmap_send_json(ctx->output, 200, "OK", tree);
+		jmap_send_json(ctx, 200, "OK", tree);
 		json_tree_unref(&tree);
 	} else if (strcmp(ctx->req->method, "GET") == 0 &&
 		   strncmp(path, eventsource_prefix,
@@ -123,16 +127,17 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 			&response);
 		if (response == NULL) {
 			jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
-				"Unable to build response", NULL);
+				"Unable to build response", NULL,
+				ctx->cors_origin);
 			return;
 		}
 		jmap_route_audit(ctx, status, "api");
-		jmap_send_json(ctx->output, status,
+		jmap_send_json(ctx, status,
 			status == 200 ? "OK" : "Invalid Request", response);
 		json_tree_unref(&response);
 	} else {
 		jmap_error_problem(ctx->output, JMAP_ERROR_NOT_FOUND,
-			"No JMAP endpoint at this path", NULL);
+			"No JMAP endpoint at this path", NULL, ctx->cors_origin);
 		jmap_route_audit(ctx, 404, "unknown");
 	}
 }

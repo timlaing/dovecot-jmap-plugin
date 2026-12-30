@@ -23,6 +23,23 @@ nginx with `location = /.well-known/jmap { proxy_pass http://unix:/run/dovecot/j
 and `location /jmap/ { proxy_pass http://unix:/run/dovecot/jmap.sock:/jmap/; }`.
 See [Configuration](configuration.md) for the full listener options.
 
+## Browser clients and CORS
+
+CORS is disabled unless `jmap_cors_origins` lists exact HTTPS origins:
+
+```ini
+jmap_cors_origins = https://client.example.invalid
+```
+
+With an allowlist configured, a browser `OPTIONS` preflight for
+`/.well-known/jmap` or `/jmap/*` from a listed origin returns `204` with the
+required `Access-Control-Allow-*` headers and `Vary: Origin`; authenticated and
+error responses from that origin carry the same CORS allow headers so error
+problem details are readable. Preflight from any other or missing `Origin` gets
+no `Access-Control-*` headers and fails with 405. Preflight never bypasses
+authentication for actual requests. Configure CORS either at the worker or at
+the reverse proxy, never both.
+
 ## Session discovery
 
 - `GET /.well-known/jmap` -> `302` redirect to the session resource.

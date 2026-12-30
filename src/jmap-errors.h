@@ -40,7 +40,8 @@ struct json_tree *jmap_error_object(enum jmap_error_kind kind,
 				    const char *detail, unsigned int status);
 
 void jmap_error_problem(struct ostream *output, enum jmap_error_kind kind,
-			const char *detail, const char *extra_headers);
+			const char *detail, const char *extra_headers,
+			const char *cors_origin);
 
 /* Append ["error", {type,title,detail,status}, callId] to methodResponses. */
 void jmap_method_error_response(struct json_tree_node *method_responses,
