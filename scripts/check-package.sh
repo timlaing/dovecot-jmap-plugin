@@ -282,7 +282,7 @@ build_package() {
 }
 
 CI_DEB="$(build_package 0.0.0)"
-CALVER_DEB="$(build_package 2026.12.0)"
+CALVER_DEB="$(build_package 2026.12.1)"
 
 snapshot_web_server_state "$TMPDIR/webserver-before"
 assert_no_enabled_proxy 'baseline'
@@ -303,8 +303,8 @@ assert_unit_active
 # Disposable-container upgrade check: local conffile edits must survive.
 printf '# synthetic-conffile-upgrade-marker\n' >> "$CONFFILE"
 dpkg --install "$CALVER_DEB" >/dev/null
-assert_web_server_unchanged "$TMPDIR/webserver-before" 'CalVer 2026.12.0 upgrade'
-assert_no_enabled_proxy 'CalVer 2026.12.0 upgrade'
+assert_web_server_unchanged "$TMPDIR/webserver-before" 'CalVer 2026.12.1 upgrade'
+assert_no_enabled_proxy 'CalVer 2026.12.1 upgrade'
 grep -qx '# synthetic-conffile-upgrade-marker' "$CONFFILE"
 sed -i '/^# synthetic-conffile-upgrade-marker$/d' "$CONFFILE"
 cp "$CONFFILE" "$TMPDIR/95-jmap.conf.orig"
@@ -700,7 +700,7 @@ assert_unit_enabled
 assert_unit_active
 
 if [[ "$systemd_running" -eq 1 ]]; then
-  printf 'PASS package checks (systemd PID 1: active-state checks verified): CI 0.0.0, CalVer 2026.12.0, conffile preservation, systemd unit, Apache/nginx snippets\n'
+  printf 'PASS package checks (systemd PID 1: active-state checks verified): CI 0.0.0, CalVer 2026.12.1, conffile preservation, systemd unit, Apache/nginx snippets\n'
 else
-  printf 'PASS package checks (non-systemd: active-state checks SKIPPED): CI 0.0.0, CalVer 2026.12.0, conffile preservation, systemd unit, Apache/nginx snippets\n'
+  printf 'PASS package checks (non-systemd: active-state checks SKIPPED): CI 0.0.0, CalVer 2026.12.1, conffile preservation, systemd unit, Apache/nginx snippets\n'
 fi

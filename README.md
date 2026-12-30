@@ -21,7 +21,7 @@ or SMTP sink is installed or enabled automatically.
   file-backed state.
 - Debian packaging is validated by CI (`lintian --fail-on error`) for amd64 and
   arm64; line coverage is above 90%.
-- Release `2026.12.0` provides attested amd64 and arm64 `.deb` packages.
+- Release `2026.12.1` (`v2026.12.1`) provides attested amd64 and arm64 `.deb` packages.
 
 ## Supported versions
 

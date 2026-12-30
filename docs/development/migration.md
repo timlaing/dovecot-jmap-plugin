@@ -1,6 +1,6 @@
 # Migration and upgrades
 
-## Upgrading to 2026.12.0
+## Upgrading to 2026.12.1
 
 Earlier builds installed only `lib25_jmap_plugin.so` and a commented
 `95-jmap.conf`. Current packages also install:

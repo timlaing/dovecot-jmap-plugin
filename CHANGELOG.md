@@ -6,6 +6,8 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-30
+
 ### Changed
 
 - **Breaking (owner-approved):** `.deb` installation now ships
@@ -41,6 +43,16 @@ jmap_enabled`, preserve admin disable/mask state, stop on disable, restart
 - Updated package description, installation/configuration/security/usage docs
   and `scripts/check-package.sh` for the new enabled-on-install default,
   systemd wiring and state-dir provisioning.
+- Publish releases under `vYYYY.MM.N` tags with `YYYY.MM.N` as the release
+  name; updated `.github/workflows/release.yml`, `.github/release-drafter.yml`
+  and the releasing guide accordingly.
+
+### Fixed
+
+- Align JMAP core and session responses with RFC 8620/8621: structured session
+  capabilities, account-scoped method errors with `sessionState` and result
+  references, `ids` on query methods, empty `using`, bounded request bodies
+  and idempotent content-addressed uploads.
 
 ## [2026.12.0] - 2026-12-29
 
