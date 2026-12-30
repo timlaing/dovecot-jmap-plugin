@@ -94,6 +94,13 @@ install(TARGETS dovecot-jmap-http DESTINATION /usr/lib/dovecot)
 install(FILES packaging/lintian-overrides
     DESTINATION /usr/share/lintian/overrides RENAME dovecot-jmap-plugin)
 install(FILES jmap.conf DESTINATION /etc/dovecot/conf.d RENAME 95-jmap.conf)
+install(FILES packaging/dovecot-jmap-http.service DESTINATION /usr/lib/systemd/system)
+# Fail-closed reverse-proxy snippets: shipped in available/snippets directories
+# only; never enabled globally or included in active vhosts/server blocks.
+install(FILES packaging/apache-dovecot-jmap-proxy.conf
+    DESTINATION /etc/apache2/conf-available RENAME dovecot-jmap-proxy.conf)
+install(FILES packaging/nginx-dovecot-jmap-proxy.conf
+    DESTINATION /etc/nginx/snippets RENAME dovecot-jmap-proxy.conf)
 install(FILES LICENSE DESTINATION /usr/share/doc/dovecot-jmap-plugin RENAME copyright)
 
 find_program(GZIP_EXECUTABLE gzip)
@@ -132,7 +139,8 @@ set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
 Provides session, mailbox, email, thread, blob, filter and submission
 endpoints using Dovecot authentication and file-backed state.
 JMAP is disabled by default; review /etc/dovecot/conf.d/95-jmap.conf before
-enabling it, including TLS termination for non-loopback listeners.")
+enabling it, including TLS termination for non-loopback listeners.
+Ships an opt-in systemd unit and fail-closed Apache/nginx proxy snippets.")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/timlaing/dovecot-jmap-plugin")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_DEBIAN_PACKAGE_VERSION "${PROJECT_VERSION}-1")
@@ -159,8 +167,16 @@ set(CPACK_STRIP_FILES TRUE)
 configure_file(packaging/conffiles "${CMAKE_CURRENT_BINARY_DIR}/conffiles" COPYONLY)
 file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/conffiles"
     PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+foreach(MAINT_SCRIPT postinst prerm postrm)
+    configure_file("packaging/${MAINT_SCRIPT}"
+        "${CMAKE_CURRENT_BINARY_DIR}/${MAINT_SCRIPT}" COPYONLY)
+    file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/${MAINT_SCRIPT}"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+                    GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    list(APPEND JMAP_CONTROL_EXTRA "${CMAKE_CURRENT_BINARY_DIR}/${MAINT_SCRIPT}")
+endforeach()
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
-    "${CMAKE_CURRENT_BINARY_DIR}/conffiles")
+    "${CMAKE_CURRENT_BINARY_DIR}/conffiles" ${JMAP_CONTROL_EXTRA})
 
 include(CPack)
 

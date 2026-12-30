@@ -1,0 +1,12 @@
+[Unit]
+Description=Dovecot JMAP HTTP worker
+After=dovecot.service
+Wants=dovecot.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

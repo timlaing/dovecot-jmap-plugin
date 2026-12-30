@@ -1,0 +1,14 @@
+#!/bin/sh
+# Remove deb-systemd-helper state and policy markers only on purge.
+set -e
+
+SERVICE=dovecot-jmap-http.service
+
+if [ "${1:-}" = "purge" ]; then
+    rm -f /var/lib/dovecot/jmap-policy-disabled \
+          /var/lib/dovecot/jmap-was-active-before-upgrade
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper purge "$SERVICE" >/dev/null || true
+        deb-systemd-helper unmask "$SERVICE" >/dev/null || true
+    fi
+fi
