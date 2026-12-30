@@ -49,19 +49,21 @@ loopback).
 `After=dovecot.service` with `Wants=dovecot.service` and `Restart=on-failure`.
 
 Unit enablement follows `doveconf jmap_enabled` on fresh install and preserves
-an administrator's manual `systemctl disable` / `systemctl mask` on upgrades:
+an administrator's manual `systemctl disable` or `systemctl mask` on upgrades:
 
 - Fresh install (`jmap_enabled = no`): the unit stays disabled and stopped.
 - Fresh install (`jmap_enabled = yes`): `postinst` enables and starts the unit.
 - Upgrade or `dpkg-reconfigure`: an enabled unit with `jmap_enabled = yes` is
-  restarted so binary upgrades and configuration changes take effect; an admin
-  `systemctl disable` or `systemctl mask` is preserved.
+  restarted so binary upgrades and configuration changes take effect. A unit
+  that `jmap_enabled = no` disabled by policy is re-enabled and started when
+  `jmap_enabled` is set to `yes`; a genuine manual `systemctl disable` or
+  `systemctl mask` is preserved.
 - Any configure with `jmap_enabled = no`: `postinst` stops and disables the
   unit regardless of prior enablement.
 
-On removal, `prerm` stops and disables the unit; `postrm` purges the
-`deb-systemd-helper` state. To enable JMAP after a manual `systemctl disable`,
-enable it explicitly:
+On removal, `prerm` stops and disables the unit; `postrm` clears the
+`deb-systemd-helper` state only on `purge`, so ordinary removal retains that
+state. To enable JMAP after a manual `systemctl disable`, enable it explicitly:
 
 ```sh
 systemctl enable --now dovecot-jmap-http.service
@@ -141,7 +143,7 @@ prefix-dependent paths in your copy of the snippet:
 - nginx: `location /jmap/` and `location /jmap/eventsource/`.
 
 The nginx `/jmap/` location sets `client_max_body_size 10m;` to match the
-worker's default `jmap_max_request_size` (10 MiB). If you raise
+worker's default `jmap_max_request_size` (10 MiB). When you raise
 `jmap_max_request_size`, raise `client_max_body_size` to the same value so
 uploads reach the worker instead of being rejected with 413 by nginx.
 

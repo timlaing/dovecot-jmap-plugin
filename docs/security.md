@@ -11,13 +11,13 @@ for the full policy.
 
 - JMAP is disabled by default (`jmap_enabled = no`).
 - The packaged `dovecot-jmap-http.service` unit is disabled by default and
-  enabled/started on fresh install by `postinst` only when `doveconf jmap_enabled`
-  reports `yes`; upgrades preserve an admin `systemctl disable`/`mask`, and
-  `jmap_enabled = no` always stops and disables the unit. `prerm` stops on
-  upgrade and stops/disables on removal.
+  enabled and started on fresh install by `postinst` only when `doveconf jmap_enabled`
+  reports `yes`; upgrades preserve an admin manual `systemctl disable` or
+  `systemctl mask`, and `jmap_enabled = no` always stops and disables the unit.
+  `prerm` stops on upgrade and stops and disables on removal.
 - Apache and nginx reverse-proxy snippets ship disabled in `conf-available`
-  and `snippets` and never modify active virtual hosts or server blocks on
-  install.
+  and `snippets` and never modify active virtual hosts or server blocks during
+  installation.
   Include them **only** inside a TLS `<VirtualHost>` / `server {}`. Never run
   `a2enconf dovecot-jmap-proxy`: server-scope `ProxyPass` rules with Apache's
   default `ProxyPassInherit On` would propagate to plain-HTTP port-80 vhosts

@@ -272,6 +272,8 @@ grep -q 'ProxyPass "/jmap/" "http://127.0.0.1:8080/jmap/"' "$APACHE_SNIPPET" || 
   die 'Apache snippet missing /jmap/ ProxyPass'
 grep -q 'SetEnv no-gzip 1' "$APACHE_SNIPPET" || \
   die 'Apache SSE route does not disable compression buffering'
+grep -q 'Proxy100Continue Off' "$APACHE_SNIPPET" || \
+  die 'Apache snippet missing Proxy100Continue Off'
 grep -q 'location = /.well-known/jmap' "$NGINX_SNIPPET" || \
   die 'nginx snippet missing well-known location'
 grep -q 'location /jmap/eventsource/' "$NGINX_SNIPPET" || \
@@ -424,7 +426,7 @@ EOF
 dovecot -c "$TMPDIR/dovecot.conf"
 DOVECOT_STARTED=1
 mkdir -p "$TMPDIR/run/jmap-uploads"
-chmod 0777 "$TMPDIR/run/jmap-uploads"
+chmod 0755 "$TMPDIR/run/jmap-uploads"
 for _ in $(seq 1 30); do
   [[ -S "$TMPDIR/run/auth-client" ]] && break
   sleep 0.1
@@ -523,7 +525,7 @@ assert_unit_enabled
 assert_unit_active
 if [[ "$systemd_running" -eq 1 ]]; then
   pid_before="$(systemctl show -p MainPID --value dovecot-jmap-http.service)"
-  postinst_configure
+  postinst_configure 0.0.0-1
   pid_after="$(systemctl show -p MainPID --value dovecot-jmap-http.service)"
   [[ "$pid_before" != "$pid_after" && "$pid_after" != '0' ]] || \
     die 'enabled postinst configure did not restart a running worker'
@@ -542,14 +544,29 @@ assert_unit_stopped
 printf 'jmap_enabled = yes\n' >> "$CONFFILE"
 [[ "$(doveconf jmap_enabled)" == 'jmap_enabled = yes' ]] || \
   die 'synthetic jmap_enabled = yes was not restored by doveconf'
-postinst_configure
+# Policy disable -> yes via dpkg-reconfigure (versioned configure) must
+# re-enable and start the unit.
+postinst_configure 0.0.0-1
 assert_unit_enabled
 assert_unit_active
+
+# Default (jmap_enabled = no) -> yes via dpkg-reconfigure must also re-enable.
+if [[ "$systemd_running" -eq 1 ]]; then
+  cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
+  postinst_configure 0.0.0-1
+  assert_unit_disabled
+  assert_unit_stopped
+  printf 'jmap_enabled = yes\n' >> "$CONFFILE"
+  postinst_configure 0.0.0-1
+  assert_unit_enabled
+  assert_unit_active
+else
+  printf 'SKIP default-no to yes dpkg-reconfigure check (systemd is not PID 1)\n'
+fi
 
 # Manual `systemctl disable --now` must be preserved on upgrade/reconfigure
 # (admin-disable-preserving policy) and recovered by fresh-install-style enable.
 if [[ "$systemd_running" -eq 1 ]]; then
-  printf 'jmap_enabled = yes\n' >> "$CONFFILE"
   postinst_configure
   assert_unit_enabled
   assert_unit_active
@@ -569,13 +586,34 @@ else
   printf 'SKIP manual systemctl disable regression (systemd is not PID 1)\n'
 fi
 
-cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
+# prerm upgrade + postinst abort-upgrade rollback must restore pre-upgrade
+# running state, and preserve a stopped state when inactive before upgrade.
+if [[ "$systemd_running" -eq 1 ]]; then
+  postinst_configure
+  assert_unit_enabled
+  assert_unit_active
+  DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$PRERM" upgrade
+  assert_unit_stopped
+  DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$POSTINST" abort-upgrade
+  assert_unit_enabled
+  assert_unit_active
+  systemctl stop dovecot-jmap-http.service >/dev/null
+  DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$PRERM" upgrade
+  DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$POSTINST" abort-upgrade
+  assert_unit_stopped
+else
+  printf 'SKIP failed-upgrade rollback check (systemd is not PID 1)\n'
+fi
+
+# prerm remove must stop and disable a unit that is still enabled and active.
+printf 'jmap_enabled = yes\n' >> "$CONFFILE"
 postinst_configure
-assert_unit_disabled
-assert_unit_stopped
+assert_unit_enabled
+assert_unit_active
 DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$PRERM" remove
 assert_unit_disabled
 assert_unit_stopped
+cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
 
 if [[ "$systemd_running" -eq 1 ]]; then
   printf 'PASS package checks (systemd PID 1: active-state checks verified): CI 0.0.0, CalVer 2026.12.0, conffile preservation, systemd unit, Apache/nginx snippets\n'

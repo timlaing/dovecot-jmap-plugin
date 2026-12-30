@@ -1,12 +1,14 @@
 #!/bin/sh
 # Manage the JMAP HTTP worker according to doveconf jmap_enabled.
 # Fresh install with jmap_enabled = yes enables/starts the unit. Upgrades and
-# dpkg-reconfigure preserve an admin's manual systemctl disable/mask, and
-# restart an enabled unit so new binaries and settings take effect.
+# dpkg-reconfigure preserve an admin's manual systemctl disable/mask, but
+# re-enable a unit that a previous jmap_enabled = no disabled by policy.
 # jmap_enabled = no always disables and stops the unit.
 set -e
 
 SERVICE=dovecot-jmap-http.service
+POLICY_MARKER=/var/lib/dovecot/jmap-policy-disabled
+UPGRADE_ACTIVE_MARKER=/var/lib/dovecot/jmap-was-active-before-upgrade
 
 jmap_enabled() {
     command -v doveconf >/dev/null 2>&1 || return 1
@@ -15,6 +17,23 @@ jmap_enabled() {
 
 systemd_running() {
     [ -d /run/systemd/system ]
+}
+
+invoke_systemd() {
+    systemd_running && command -v deb-systemd-invoke >/dev/null 2>&1
+}
+
+policy_disabled() {
+    [ -f "$POLICY_MARKER" ]
+}
+
+mark_policy_disabled() {
+    mkdir -p /var/lib/dovecot
+    : > "$POLICY_MARKER"
+}
+
+clear_policy_disabled() {
+    rm -f "$POLICY_MARKER"
 }
 
 unit_masked() {
@@ -41,6 +60,11 @@ unit_enabled() {
 }
 
 unit_previously_enabled() {
+    # A policy disable (jmap_enabled = no) records a marker so the next
+    # enablement can distinguish it from a genuine admin systemctl disable.
+    if policy_disabled; then
+        return 0
+    fi
     if systemd_running && command -v systemctl >/dev/null 2>&1; then
         # systemctl is authoritative: deb-systemd-helper statefiles survive a
         # manual `systemctl disable` and can report a stale "was-enabled".
@@ -73,44 +97,50 @@ enable_unit() {
     unit_enabled
 }
 
-invoke_systemd() {
-    systemd_running && command -v deb-systemd-invoke >/dev/null 2>&1
-}
-
-if [ "${1:-}" = "configure" ]; then
-    if command -v deb-systemd-helper >/dev/null 2>&1; then
-        # Only clears dpkg-created masks, never an admin's systemctl mask.
-        deb-systemd-helper unmask "$SERVICE" >/dev/null 2>&1 || true
-    fi
-
-    if ! jmap_enabled; then
+case "${1:-}" in
+    abort-upgrade)
+        # dpkg unwinds a failed upgrade with the old postinst; restore the
+        # pre-upgrade running state recorded by prerm upgrade.
+        if [ -f "$UPGRADE_ACTIVE_MARKER" ]; then
+            rm -f "$UPGRADE_ACTIVE_MARKER"
+            if invoke_systemd; then
+                deb-systemd-invoke start "$SERVICE" >/dev/null
+            fi
+        fi
+        ;;
+    configure)
         if command -v deb-systemd-helper >/dev/null 2>&1; then
-            deb-systemd-helper disable "$SERVICE" >/dev/null || true
+            # Only clears dpkg-created masks, never an admin's systemctl mask.
+            deb-systemd-helper unmask "$SERVICE" >/dev/null 2>&1 || true
         fi
-        if invoke_systemd; then
-            deb-systemd-invoke stop "$SERVICE" >/dev/null
-        fi
-        exit 0
-    fi
 
-    if unit_masked; then
-        exit 0
-    fi
+        if ! jmap_enabled; then
+            if command -v deb-systemd-helper >/dev/null 2>&1; then
+                deb-systemd-helper disable "$SERVICE" >/dev/null || true
+            fi
+            if invoke_systemd; then
+                deb-systemd-invoke stop "$SERVICE" >/dev/null
+            fi
+            mark_policy_disabled
+            exit 0
+        fi
 
-    if [ -z "${2:-}" ]; then
-        # Fresh install: enablement follows doveconf jmap_enabled.
-        enable_unit
-        if invoke_systemd; then
-            deb-systemd-invoke restart "$SERVICE" >/dev/null
+        if unit_masked; then
+            exit 0
         fi
-    elif unit_previously_enabled; then
-        # Upgrade/reconfigure: restart an already-enabled unit; preserve
-        # admin disable state.
-        if command -v deb-systemd-helper >/dev/null 2>&1; then
-            deb-systemd-helper update-state "$SERVICE" >/dev/null
+
+        if [ -z "${2:-}" ] || unit_previously_enabled; then
+            # Fresh install, or an enabled unit (including one disabled by
+            # jmap_enabled = no policy): (re)enable and restart so new binaries
+            # and configuration take effect.
+            enable_unit
+            clear_policy_disabled
+            if command -v deb-systemd-helper >/dev/null 2>&1; then
+                deb-systemd-helper update-state "$SERVICE" >/dev/null
+            fi
+            if invoke_systemd; then
+                deb-systemd-invoke restart "$SERVICE" >/dev/null
+            fi
         fi
-        if invoke_systemd; then
-            deb-systemd-invoke restart "$SERVICE" >/dev/null
-        fi
-    fi
-fi
+        ;;
+esac

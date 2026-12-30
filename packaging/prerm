@@ -1,9 +1,11 @@
 #!/bin/sh
 # Stop the JMAP HTTP worker on upgrade/removal; disable only on removal.
-# Preserves admin enable/disable state on upgrades.
+# Record pre-upgrade running state so postinst abort-upgrade can restore it.
 set -e
 
 SERVICE=dovecot-jmap-http.service
+POLICY_MARKER=/var/lib/dovecot/jmap-policy-disabled
+UPGRADE_ACTIVE_MARKER=/var/lib/dovecot/jmap-was-active-before-upgrade
 
 invoke_systemd() {
     [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null 2>&1
@@ -11,7 +13,12 @@ invoke_systemd() {
 
 case "${1:-}" in
     upgrade)
+        rm -f "$UPGRADE_ACTIVE_MARKER"
         if invoke_systemd; then
+            if systemctl is-active --quiet "$SERVICE"; then
+                mkdir -p /var/lib/dovecot
+                : > "$UPGRADE_ACTIVE_MARKER"
+            fi
             deb-systemd-invoke stop "$SERVICE" >/dev/null
         fi
         ;;
@@ -22,5 +29,6 @@ case "${1:-}" in
         if command -v deb-systemd-helper >/dev/null 2>&1; then
             deb-systemd-helper disable "$SERVICE" >/dev/null || true
         fi
+        rm -f "$POLICY_MARKER" "$UPGRADE_ACTIVE_MARKER"
         ;;
 esac
