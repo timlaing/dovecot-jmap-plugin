@@ -438,6 +438,12 @@ if nginx -t -c "$TMPDIR/nginx-http-scope.conf" -p "$TMPDIR" >/dev/null 2>&1; the
   die 'nginx snippet was accepted in http {} scope'
 fi
 
+# The packaged drop-in enables the worker on 127.0.0.1:8080; stop it without
+# changing enablement so the synthetic auth/worker fixture can bind that port.
+if [[ "$systemd_running" -eq 1 ]]; then
+  deb-systemd-invoke stop dovecot-jmap-http.service >/dev/null
+fi
+
 # Synthetic Dovecot auth socket and loopback worker using the ExecStart binary.
 chmod 0755 "$TMPDIR"
 mkdir -p "$TMPDIR/run" "$TMPDIR/mail/alice"/{new,cur,tmp}
@@ -607,18 +613,20 @@ postinst_configure 0.0.0-1
 assert_unit_enabled
 assert_unit_active
 
-# Default (jmap_enabled = no) -> yes via dpkg-reconfigure must also re-enable.
+# Policy disable (jmap_enabled = no in the conffile) -> yes via dpkg-reconfigure
+# must re-enable and start the unit (distinct from a manual systemctl disable).
 if [[ "$systemd_running" -eq 1 ]]; then
   cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
+  printf 'jmap_enabled = no\n' >> "$CONFFILE"
   postinst_configure 0.0.0-1
   assert_unit_disabled
   assert_unit_stopped
-  printf 'jmap_enabled = yes\n' >> "$CONFFILE"
+  sed -i '/^jmap_enabled = no$/d' "$CONFFILE"
   postinst_configure 0.0.0-1
   assert_unit_enabled
   assert_unit_active
 else
-  printf 'SKIP default-no to yes dpkg-reconfigure check (systemd is not PID 1)\n'
+  printf 'SKIP policy-no to yes dpkg-reconfigure check (systemd is not PID 1)\n'
 fi
 
 # Manual `systemctl disable --now` must be preserved on upgrade/reconfigure
