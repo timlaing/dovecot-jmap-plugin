@@ -77,10 +77,10 @@ jmap_unix_socket_group = dovecot
 Apache (`mod_proxy`, TLS terminated by Apache):
 
 ```apache
-ProxyPass "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/"
-ProxyPassReverse "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/"
-ProxyPass "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/"
-ProxyPassReverse "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/"
+ProxyPass "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/.well-known/jmap"
+ProxyPassReverse "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/.well-known/jmap"
+ProxyPass "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/jmap/"
+ProxyPassReverse "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/jmap/"
 ```
 
 nginx (`proxy_pass` to the Unix upstream, TLS terminated by nginx; the exact

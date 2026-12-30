@@ -9,14 +9,16 @@ import grp
 import json
 import os
 import pwd
+import shutil
 import signal
 import socket
 import stat
 import subprocess
+import time
 
 import pytest
 
-from conftest import BUILD_DIR, wait_for_socket
+from conftest import BUILD_DIR, http_request, wait_for_socket
 
 UNIX_CONF = """dovecot_config_version = 2.4.0
 dovecot_storage_version = 2.4.0
@@ -363,3 +365,91 @@ def test_unix_socket_non_root_chown_eperm_and_configurable_group(unix_worker):
     assert status == 401
     ok_worker.stop(signal.SIGTERM)
     assert not os.path.exists(ok_worker.sock)
+
+
+@pytest.mark.skipif(shutil.which("apache2") is None, reason="apache2 not installed")
+def test_apache_unix_socket_proxy_paths(env, unix_worker):
+    """Live check of documented Apache UDS ProxyPass target URIs."""
+    worker = unix_worker()
+    worker.start()
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        apache_port = probe.getsockname()[1]
+    run_dir = os.path.join(env.root, "apache-run")
+    os.makedirs(run_dir, exist_ok=True)
+    conf = os.path.join(env.root, "apache-uds.conf")
+    access_log = os.path.join(env.root, "apache-access.log")
+    with open(conf, "w", encoding="utf-8") as out:
+        out.write(
+            f"""ServerRoot "/etc/apache2"
+ServerName localhost
+PidFile "{env.root}/apache.pid"
+DefaultRuntimeDir "{run_dir}"
+ErrorLog "{env.root}/apache-error.log"
+LogFormat "%h %l %u %t \\"%r\\" %>s %b" common
+CustomLog "{access_log}" common
+Listen 127.0.0.1:{apache_port}
+User www-data
+Group dovecot
+LoadModule mpm_event_module /usr/lib/apache2/modules/mod_mpm_event.so
+LoadModule authz_core_module /usr/lib/apache2/modules/mod_authz_core.so
+LoadModule proxy_module /usr/lib/apache2/modules/mod_proxy.so
+LoadModule proxy_http_module /usr/lib/apache2/modules/mod_proxy_http.so
+<Directory />
+    Require all granted
+</Directory>
+ProxyPass "/.well-known/jmap" "unix:{worker.sock}|http://127.0.0.1/.well-known/jmap"
+ProxyPassReverse "/.well-known/jmap" "unix:{worker.sock}|http://127.0.0.1/.well-known/jmap"
+ProxyPass "/jmap/" "unix:{worker.sock}|http://127.0.0.1/jmap/"
+ProxyPassReverse "/jmap/" "unix:{worker.sock}|http://127.0.0.1/jmap/"
+"""
+        )
+    subprocess.run(
+        ["apache2", "-f", conf, "-k", "start"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    try:
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", apache_port), 0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise AssertionError("Apache UDS proxy did not start")
+
+        status, headers, _ = http_request(apache_port, "/.well-known/jmap", "alice", "alice-pass")
+        assert status == 302
+        assert headers["Location"].endswith("/jmap/session")
+
+        status, _, text = http_request(apache_port, "/jmap/session", "alice", "alice-pass")
+        assert status == 200
+        session = json.loads(text)
+        assert any(a["name"] == "alice" for a in session["accounts"].values())
+
+        envelope = {
+            "using": ["urn:ietf:params:jmap:core"],
+            "methodCalls": [["Core/echo", {"message": "apache-uds"}, "c1"]],
+        }
+        status, _, text = http_request(
+            apache_port, "/jmap/", "alice", "alice-pass", json.dumps(envelope)
+        )
+        assert status == 200
+        assert json.loads(text)["methodResponses"][0][1]["message"] == "apache-uds"
+
+        with open(access_log, encoding="utf-8") as log:
+            lines = log.read()
+        assert '"GET /.well-known/jmap HTTP/1.1" 302' in lines
+        assert '"GET /jmap/session HTTP/1.1" 200' in lines
+        assert '"POST /jmap/ HTTP/1.1" 200' in lines
+    finally:
+        subprocess.run(
+            ["apache2", "-f", conf, "-k", "stop"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )

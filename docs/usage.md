@@ -17,8 +17,8 @@ With `jmap_unix_socket = /run/dovecot/jmap.sock`, the worker listens on
 `AF_UNIX` instead of TCP; add the proxy user to the `jmap_unix_socket_group`
 (default `dovecot`) to access the `0660` socket. Forward both
 `/.well-known/jmap` and `/jmap/` to the Unix upstream: Apache with
-`ProxyPass "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/"`
-and `ProxyPass "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/"`, or
+`ProxyPass "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/.well-known/jmap"`
+and `ProxyPass "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/jmap/"`, or
 nginx with `location = /.well-known/jmap { proxy_pass http://unix:/run/dovecot/jmap.sock; }`
 and `location /jmap/ { proxy_pass http://unix:/run/dovecot/jmap.sock:/jmap/; }`.
 See [Configuration](configuration.md) for the full listener options.
