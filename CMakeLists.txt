@@ -147,6 +147,10 @@ if (NOT CPACK_DEBIAN_PACKAGE_ARCHITECTURE)
         ERROR_QUIET)
 endif ()
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "dovecot-core (>= 2.4.2), libc6")
+# Reverse-proxy TLS termination is required for non-loopback listeners, but
+# the admin chooses and configures Apache or nginx; neither is installed or
+# enabled by this package.
+set(CPACK_DEBIAN_PACKAGE_SUGGESTS "apache2, nginx-light | nginx")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SECTION "mail")
 set(CPACK_STRIP_FILES TRUE)
