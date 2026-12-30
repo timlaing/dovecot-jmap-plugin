@@ -76,6 +76,13 @@ CONFFILE_SAVED=0
 UNIT_ENABLED_BY_CHECK=0
 
 
+extract_file() {
+  local deb="$1"
+  local member="$2"
+  local out="$3"
+  dpkg-deb --fsys-tarfile "$deb" | tar -xOf - "$member" > "$out"
+}
+
 assert_no_active_jmap_settings() {
   local file="$1"
   if grep -Eq '^[[:space:]]*(jmap_[A-Za-z0-9_]+[[:space:]]*=|mail_plugins[[:space:]]*=.*jmap)' "$file"; then

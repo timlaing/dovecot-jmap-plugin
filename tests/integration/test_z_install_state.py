@@ -77,7 +77,7 @@ def _stock_state_worker(env, port, extra_conf=()):
             out.write(USERDB.replace("{mail_root}", env.mail_root))
         conf = os.path.join(root, "dovecot.conf")
         with open(conf, "w", encoding="utf-8") as out:
-            out.write(DOVECOT_CONF.format(root=root, enabled="yes", port=port))
+            out.write(DOVECOT_CONF.format(root=root, enabled="yes", port=port, cors=""))
             out.write(f"state_dir = {stock_state}\n")
             for line in extra_conf:
                 out.write(line + "\n")
