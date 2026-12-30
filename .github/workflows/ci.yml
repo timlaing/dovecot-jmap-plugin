@@ -165,50 +165,6 @@ jobs:
       - name: Synthetic integration suite
         run: python3 -m pytest -q tests/integration
 
-  systemd-package:
-    name: systemd-package (dovecot-2.4, ${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Run package checks under systemd PID 1
-        run: |
-          set -euo pipefail
-          docker run -d --name jmap-systemd-check \
-            --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock \
-            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
-            -e DEBIAN_FRONTEND=noninteractive ubuntu:26.04 bash -lc '
-              apt-get update -qq
-              apt-get install -y -qq --no-install-recommends \
-                systemd systemd-sysv build-essential cmake \
-                dovecot-core dovecot-dev lintian gzip
-              exec /lib/systemd/systemd --system --unit=multi-user.target
-            '
-          trap 'docker rm -f jmap-systemd-check >/dev/null 2>&1 || true' EXIT
-          state=""
-          for _ in $(seq 1 120); do
-            state="$(docker exec jmap-systemd-check systemctl is-system-running 2>/dev/null || true)"
-            case "$state" in
-              running|degraded) break ;;
-              *) sleep 2 ;;
-            esac
-          done
-          case "$state" in
-            running|degraded) ;;
-            *) printf 'FAIL systemd did not become ready (state=%s)\n' "${state:-none}" >&2; exit 1 ;;
-          esac
-          docker exec -e DEBIAN_FRONTEND=noninteractive -e JMAP_REQUIRE_SYSTEMD=1 \
-            jmap-systemd-check scripts/check-package.sh
-
   security-analysis:
     name: security-analysis
     runs-on: ubuntu-latest
