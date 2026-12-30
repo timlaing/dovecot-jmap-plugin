@@ -94,7 +94,10 @@ install(TARGETS dovecot-jmap-http DESTINATION /usr/lib/dovecot)
 install(FILES packaging/lintian-overrides
     DESTINATION /usr/share/lintian/overrides RENAME dovecot-jmap-plugin)
 install(FILES jmap.conf DESTINATION /etc/dovecot/conf.d RENAME 95-jmap.conf)
+install(FILES packaging/90-jmap-package-defaults.conf
+    DESTINATION /usr/share/dovecot-jmap-plugin)
 install(FILES packaging/dovecot-jmap-http.service DESTINATION /usr/lib/systemd/system)
+install(FILES packaging/tmpfiles.d/dovecot-jmap.conf DESTINATION /usr/lib/tmpfiles.d)
 # Fail-closed reverse-proxy snippets: shipped in available/snippets directories
 # only; never enabled globally or included in active vhosts/server blocks.
 install(FILES packaging/apache-dovecot-jmap-proxy.conf
@@ -138,9 +141,11 @@ set(CPACK_DEBIAN_PACKAGE_DESCRIPTION
     "JMAP (RFC 8620/8621) plugin and HTTP worker for Dovecot 2.4.
 Provides session, mailbox, email, thread, blob, filter and submission
 endpoints using Dovecot authentication and file-backed state.
-JMAP is disabled by default; review /etc/dovecot/conf.d/95-jmap.conf before
-enabling it, including TLS termination for non-loopback listeners.
-Ships an opt-in systemd unit and fail-closed Apache/nginx proxy snippets.")
+JMAP is enabled on install on loopback 127.0.0.1:8080 via a package-managed
+drop-in with the dovecot-jmap-http.service systemd unit enabled; remote access
+requires explicit TLS reverse-proxy configuration. Ships fail-closed
+Apache/nginx proxy snippets; neither web server is installed or enabled.")
+
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/timlaing/dovecot-jmap-plugin")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_DEBIAN_PACKAGE_VERSION "${PROJECT_VERSION}-1")

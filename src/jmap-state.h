@@ -18,6 +18,7 @@
 #define JMAP_STATE_JOURNAL_MAX_SNAPSHOTS 64U
 
 bool jmap_state_is_valid(const char *state);
+int jmap_private_dir_ensure(const char *dir);
 const char *jmap_state_compute(pool_t pool, const char *kind,
 			       const char *const *entries,
 			       unsigned int count);

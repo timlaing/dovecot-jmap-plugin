@@ -160,7 +160,8 @@ static void jmap_submission_append(const char *state_dir,
 	int fd;
 
 	(void)mkdir(t_strconcat(state_dir, "/jmap-state", NULL), 0700);
-	(void)mkdir(dir, 0700);
+	if (jmap_private_dir_ensure(dir) < 0)
+		return;
 	str_append(line, rec->id);
 	str_append_c(line, '\t');
 	str_append(line, rec->email_id);
@@ -176,9 +177,17 @@ static void jmap_submission_append(const char *state_dir,
 		str_append(line, rcpts[i]);
 	}
 	str_printfa(line, "\t%ld\t%s\n", (long)rec->send_at, rec->status);
-	fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+	fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
 	if (fd < 0)
 		return;
+	{
+		struct stat st;
+		if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
+		    st.st_uid != geteuid() || (st.st_mode & 07777) != 0600) {
+			(void)close(fd);
+			return;
+		}
+	}
 	{
 		size_t pos = 0;
 		while (pos < str_len(line)) {

@@ -5,28 +5,44 @@ Debian conffile (preserved on package upgrades). Custom settings are registered
 by `lib25_jmap_settings.so` in `/usr/lib/dovecot/modules/settings` using
 Dovecot's 2.4 settings parser framework and `jmap_settings_set_infos[]`.
 
-All JMAP behaviour is disabled by default (`jmap_enabled = no`). The HTTP
-worker refuses to serve requests unless `jmap_enabled = yes` is set explicitly.
+On package install, `postinst` writes the non-conffile drop-in
+`/etc/dovecot/conf.d/90-jmap-package-defaults.conf` with `jmap_enabled = yes`
+on loopback `127.0.0.1:8080`, `jmap_allow_plain_auth = no`, autodetected
+`jmap_auth_socket` and unset `jmap_submission_sink`; `prerm` removes it before
+`dovecot-core` restart triggers on removal. The Debian conffile
+`/etc/dovecot/conf.d/95-jmap.conf` ships with all plugin directives commented
+out and is never modified by maintainer scripts. Because Dovecot loads `95-`
+after `90-`, local edits to `95-jmap.conf` override the drop-in: setting
+`jmap_enabled = no` locally disables JMAP across upgrades. This is an
+intentional owner-approved behaviour change from the R00-R15 fail-closed
+default; the compiled C default remains `jmap_enabled = false` for standalone
+worker runs without configuration. The HTTP worker refuses to serve requests
+unless `jmap_enabled = yes` is set explicitly.
+Maintainer scripts check `doveconf jmap_enabled` before enabling or starting
+the unit, preserve admin disable/mask state on upgrades, and honour
+policy-rc.d. Installation provisions sticky mode-1777 JMAP upload/state
+parent dirs under Dovecot's `state_dir` so privilege-dropped mail users can
+create mode-0700 per-account subdirectories.
 
 ## Settings
 
-| Setting                        | Type    | Default        | Range / validation                                                                                      | Purpose                                                          |
-| ------------------------------ | ------- | -------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `jmap_enabled`                 | bool    | `no`           | `yes` / `no`                                                                                            | Global kill switch; fail closed                                  |
-| `jmap_url_prefix`              | string  | `/jmap/`       | starts and ends with `/`, no `..`, `?`, `#`, <= 128 B                                                   | Base path for session/API endpoints                              |
-| `jmap_max_request_size`        | size    | `10485760`     | `1024`..`104857600`                                                                                     | Maximum HTTP request body in bytes                               |
-| `jmap_max_calls_per_request`   | uint    | `64`           | `1`..`1024`                                                                                             | Maximum method calls per request                                 |
-| `jmap_max_concurrent_requests` | uint    | `16`           | `1`..`256`                                                                                              | Per-worker concurrency cap                                       |
-| `jmap_auth_socket`             | string  | `""` (default) | <= 512 B                                                                                                | Auth client socket path override                                 |
-| `jmap_listen`                  | string  | `127.0.0.1`    | non-empty, <= 128 B                                                                                     | Loopback/listener bind address                                   |
-| `jmap_port`                    | in_port | `8080`         | `1`..`65535`                                                                                            | TCP listener port                                                |
-| `jmap_unix_socket`             | string  | `""`           | empty = TCP mode; else absolute path, <= 107 B (Linux `sun_path - 1`), no trailing `/` or control chars | Local Unix domain socket listener path                           |
-| `jmap_unix_socket_group`       | string  | `dovecot`      | non-empty name, <= 32 B                                                                                 | Group set on the Unix socket (mode `0660`)                       |
-| `jmap_submission_sink`         | string  | `""`           | <= 512 B                                                                                                | Container-local SMTP sink for synthetic tests                    |
-| `jmap_io_timeout_msecs`        | uint    | `30000`        | `1000`..`300000`                                                                                        | HTTP read/write timeout                                          |
-| `jmap_audit_log`               | bool    | `yes`          | `yes` / `no`                                                                                            | Structured audit logging                                         |
-| `jmap_allow_plain_auth`        | bool    | `no`           | `yes` / `no`                                                                                            | Permit non-loopback listener only behind trusted TLS termination |
-| `jmap_cors_origins`            | string  | `""`           | empty or <= 16 comma-separated exact HTTPS origins                                                      | Browser CORS allowlist; empty disables CORS (fail closed)        |
+| Setting                        | Type    | Default        | Range / validation                                                                                      | Purpose                                                            |
+| ------------------------------ | ------- | -------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `jmap_enabled`                 | bool    | `no`           | `yes` / `no`                                                                                            | Global kill switch; `yes` in the packaged drop-in on fresh install |
+| `jmap_url_prefix`              | string  | `/jmap/`       | starts and ends with `/`, no `..`, `?`, `#`, <= 128 B                                                   | Base path for session/API endpoints                                |
+| `jmap_max_request_size`        | size    | `10485760`     | `1024`..`104857600`                                                                                     | Maximum HTTP request body in bytes                                 |
+| `jmap_max_calls_per_request`   | uint    | `64`           | `1`..`1024`                                                                                             | Maximum method calls per request                                   |
+| `jmap_max_concurrent_requests` | uint    | `16`           | `1`..`256`                                                                                              | Per-worker concurrency cap                                         |
+| `jmap_auth_socket`             | string  | `""` (default) | <= 512 B                                                                                                | Auth client socket path override                                   |
+| `jmap_listen`                  | string  | `127.0.0.1`    | non-empty, <= 128 B                                                                                     | Loopback/listener bind address                                     |
+| `jmap_port`                    | in_port | `8080`         | `1`..`65535`                                                                                            | TCP listener port                                                  |
+| `jmap_unix_socket`             | string  | `""`           | empty = TCP mode; else absolute path, <= 107 B (Linux `sun_path - 1`), no trailing `/` or control chars | Local Unix domain socket listener path                             |
+| `jmap_unix_socket_group`       | string  | `dovecot`      | non-empty name, <= 32 B                                                                                 | Group set on the Unix socket (mode `0660`)                         |
+| `jmap_submission_sink`         | string  | `""`           | <= 512 B                                                                                                | Container-local SMTP sink for synthetic tests                      |
+| `jmap_io_timeout_msecs`        | uint    | `30000`        | `1000`..`300000`                                                                                        | HTTP read/write timeout                                            |
+| `jmap_audit_log`               | bool    | `yes`          | `yes` / `no`                                                                                            | Structured audit logging                                           |
+| `jmap_allow_plain_auth`        | bool    | `no`           | `yes` / `no`                                                                                            | Permit non-loopback listener only behind trusted TLS termination   |
+| `jmap_cors_origins`            | string  | `""`           | empty or <= 16 comma-separated exact HTTPS origins                                                      | Browser CORS allowlist; empty disables CORS (fail closed)          |
 
 Invalid values are rejected at configuration load time by `doveconf`, before
 the worker starts.

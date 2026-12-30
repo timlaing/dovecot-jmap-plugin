@@ -1,18 +1,18 @@
 # Usage
 
-The JMAP HTTP worker (`dovecot-jmap-http`) is disabled by default. Set
-`jmap_enabled = yes` in `/etc/dovecot/conf.d/95-jmap.conf` and enable the
-packaged systemd unit:
+Installing the package enables and starts `dovecot-jmap-http.service`, which
+runs the JMAP HTTP worker (`dovecot-jmap-http`) using the package-managed
+drop-in `/etc/dovecot/conf.d/90-jmap-package-defaults.conf` (`jmap_enabled =
+yes`, loopback `127.0.0.1:8080`), overridable in
+`/etc/dovecot/conf.d/95-jmap.conf`. Check its status with:
 
 ```sh
-dpkg-reconfigure dovecot-jmap-plugin
-systemctl enable --now dovecot-jmap-http.service
+systemctl status dovecot-jmap-http.service
 ```
 
-The unit runs `/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf`
-after `dovecot.service`; when `jmap_enabled = no` it remains disabled and
-stopped. For manual or container-local runs, start the worker directly with a
-Dovecot configuration file:
+For standalone runs without systemd or without the packaged drop-in, the
+compiled C default is `jmap_enabled = false`; set `jmap_enabled = yes` in your
+Dovecot configuration and start the worker explicitly:
 
 ```sh
 /usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf
@@ -53,6 +53,8 @@ problem details are readable. Preflight from any other or missing `Origin` gets
 no `Access-Control-*` headers and fails with 405. Preflight never bypasses
 authentication for actual requests. Configure CORS either at the worker or at
 the reverse proxy, never both.
+
+The package does not install or enable a reverse proxy.
 
 ## Session discovery
 

@@ -1,11 +1,15 @@
 #!/bin/sh
 # Stop the JMAP HTTP worker on upgrade/removal; disable only on removal.
 # Record pre-upgrade running state so postinst abort-upgrade can restore it.
+# Remove the non-conffile defaults drop-in before dovecot-core's restart
+# triggers run so no plugin-only settings remain once modules are gone.
 set -e
 
 SERVICE=dovecot-jmap-http.service
 POLICY_MARKER=/var/lib/dovecot/jmap-policy-disabled
 UPGRADE_ACTIVE_MARKER=/var/lib/dovecot/jmap-was-active-before-upgrade
+DROPIN=/etc/dovecot/conf.d/90-jmap-package-defaults.conf
+REMOVED_MARKER=/var/lib/dovecot/jmap-removed-marker
 
 invoke_systemd() {
     [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null 2>&1
@@ -29,6 +33,8 @@ case "${1:-}" in
         if command -v deb-systemd-helper >/dev/null 2>&1; then
             deb-systemd-helper disable "$SERVICE" >/dev/null || true
         fi
-        rm -f "$POLICY_MARKER" "$UPGRADE_ACTIVE_MARKER"
+        rm -f "$DROPIN" "$POLICY_MARKER" "$UPGRADE_ACTIVE_MARKER"
+        mkdir -p /var/lib/dovecot
+        : > "$REMOVED_MARKER"
         ;;
 esac

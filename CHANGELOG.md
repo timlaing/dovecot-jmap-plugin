@@ -6,6 +6,42 @@ releases use CalVer `YYYY.MM.N` (year, month, patch counter within the month).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (owner-approved):** `.deb` installation now ships
+  `/etc/dovecot/conf.d/95-jmap.conf` with `jmap_enabled = yes` on a loopback-only
+  listener (`127.0.0.1:8080`, `jmap_allow_plain_auth = no`) and enables/starts
+  `dovecot-jmap-http.service` via maintainer scripts on systemd hosts. The
+  compiled C default remains `jmap_enabled = false` without configuration; the
+  conffile is preserved on upgrades so local `jmap_enabled = no` still disables
+  JMAP. Remote access still requires explicit TLS reverse-proxy configuration,
+  and no web server or SMTP sink is installed or enabled automatically.
+- Provision sticky mode-1777 root-owned JMAP upload/state parent directories
+  under Dovecot's `state_dir` on every configure (plus `tmpfiles.d` for the
+  default `/var/lib/dovecot`), repairing wrong ownership/mode on upgrades and
+  refusing symlink targets; per-account contents remain mode-0700 and are
+  verified via `O_DIRECTORY|O_NOFOLLOW` + `fstat` against the requesting euid
+  to fail closed on pre-created attacker-owned subdirectories.
+- Enable JMAP on install via a package-managed non-conffile drop-in
+  `/etc/dovecot/conf.d/90-jmap-package-defaults.conf`, keeping
+  `/etc/dovecot/conf.d/95-jmap.conf` a clean conffile with all plugin settings
+  commented out so maintainer scripts never modify it; `prerm` removes the
+  drop-in before `dovecot-core` restart triggers on removal and `postinst`
+  recreates it on install. Local conffile edits load after the drop-in and are
+  preserved by normal dpkg conffile handling.
+- Check submission journal directories and append targets with
+  `jmap_private_dir_ensure()`, `O_NOFOLLOW` and `fstat` ownership/mode checks.
+- Add a systemd PID 1 CI job (with `JMAP_REQUIRE_SYSTEMD=1`) exercising
+  install, upgrade, admin-edited conffile reinstall, `--force-confnew`,
+  remove, purge, policy-rc.d and state-dir repairs.
+- Manage `dovecot-jmap-http.service` with `deb-systemd-helper` and
+  `deb-systemd-invoke`: enable only on fresh install, check `doveconf
+jmap_enabled`, preserve admin disable/mask state, stop on disable, restart
+  on upgrade, honour policy-rc.d and avoid fatal daemon-reload in `postrm`.
+- Updated package description, installation/configuration/security/usage docs
+  and `scripts/check-package.sh` for the new enabled-on-install default,
+  systemd wiring and state-dir provisioning.
+
 ## [2026.12.0] - 2026-12-29
 
 ### Added

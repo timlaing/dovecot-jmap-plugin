@@ -1,14 +1,25 @@
 #!/bin/sh
-# Remove deb-systemd-helper state and policy markers only on purge.
+# Remove deb-systemd-helper state, policy markers and the package drop-in only
+# on purge; refresh systemd's unit cache non-fatally on removal/purge (safe in
+# chroots without reachable D-Bus).
 set -e
 
 SERVICE=dovecot-jmap-http.service
 
 if [ "${1:-}" = "purge" ]; then
-    rm -f /var/lib/dovecot/jmap-policy-disabled \
+    rm -f /etc/dovecot/conf.d/90-jmap-package-defaults.conf \
+          /var/lib/dovecot/jmap-removed-marker \
+          /var/lib/dovecot/jmap-policy-disabled \
           /var/lib/dovecot/jmap-was-active-before-upgrade
     if command -v deb-systemd-helper >/dev/null 2>&1; then
         deb-systemd-helper purge "$SERVICE" >/dev/null || true
         deb-systemd-helper unmask "$SERVICE" >/dev/null || true
+    fi
+fi
+
+if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
+    if [ -d /run/systemd/system ] && \
+       command -v deb-systemd-invoke >/dev/null 2>&1; then
+        deb-systemd-invoke --no-dbus daemon-reload >/dev/null 2>&1 || true
     fi
 fi

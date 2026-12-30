@@ -39,12 +39,13 @@ jobs:
           cd build-coverage
           gcovr --root .. --filter ../src/ --xml-pretty -o ../coverage.xml
       - name: Import Codecov uploader signing key
+        shell: bash
         run: |
           set -euo pipefail
           curl --proto '=https' --proto-redir '=https' -fsSL \
             https://keybase.io/codecovsecops/pgp_keys.asc | gpg --import
-          gpg --with-colons --fingerprint | \
-            grep -q '^fpr:::::::::27034E7FDB850E0BBC2C62FF806BB28AED779869:'
+          grep -q '^fpr:::::::::27034E7FDB850E0BBC2C62FF806BB28AED779869:' \
+            <<< "$(gpg --with-colons --fingerprint)"
       - uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f  # v7.0.0
         with:
           use_oidc: true
