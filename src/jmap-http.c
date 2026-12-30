@@ -8,10 +8,13 @@
 #include "str.h"
 #include "json-generator.h"
 #include "jmap-http.h"
+#include "jmap-session.h"
+#include "jmap-settings.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static bool jmap_line_is_safe(const char *line, size_t len)
 {
@@ -95,7 +98,7 @@ jmap_http_parse(const char *data, size_t size, size_t max_body_size,
 		version = t_strndup(sp2 + 1, (size_t)(line_end - sp2 - 1));
 	}
 	if (strcmp(method, "GET") != 0 && strcmp(method, "POST") != 0 &&
-	    strcmp(method, "HEAD") != 0) {
+	    strcmp(method, "HEAD") != 0 && strcmp(method, "OPTIONS") != 0) {
 		*error_r = "unsupported HTTP method";
 		return JMAP_HTTP_ERROR;
 	}
@@ -231,10 +234,81 @@ const char *jmap_http_find_header(const struct jmap_http_request *req,
 	return NULL;
 }
 
+bool jmap_cors_preflight_target(const char *target, const char *url_prefix)
+{
+	const char *query = strchr(target, '?');
+	const char *path = query == NULL ? target :
+		t_strndup(target, (size_t)(query - target));
+	size_t prefix_len;
+
+	if (strcmp(path, JMAP_WELL_KNOWN_PATH) == 0)
+		return TRUE;
+	prefix_len = strlen(url_prefix);
+	return strncmp(path, url_prefix, prefix_len) == 0;
+}
+
+bool jmap_http_extract_allowed_origin(const char *data, size_t size,
+				      const char *cors_origins,
+				      const char **origin_r)
+{
+	static const char name[] = "Origin:";
+	size_t pos = 0, lines = 0, limit;
+	bool seen_origin = FALSE, found = FALSE;
+
+	*origin_r = NULL;
+	if (cors_origins == NULL || cors_origins[0] == '\0' || data == NULL)
+		return FALSE;
+	limit = size < 65536U ? size : 65536U;
+	while (pos < limit && lines <= JMAP_HTTP_MAX_HEADERS + 1) {
+		const char *line = data + pos;
+		const char *nl = memchr(line, '\n', limit - pos);
+		size_t len = nl == NULL ? limit - pos : (size_t)(nl - line);
+		size_t value_start, value_len;
+
+		if (len > 0 && line[len - 1] == '\r')
+			len--;
+		if (len == 0)
+			break; /* end of header block */
+		if (!jmap_line_is_safe(line, len)) {
+			*origin_r = NULL;
+			return FALSE;
+		}
+		lines++;
+		if (len >= sizeof(name) - 1 &&
+		    strncasecmp(line, name, sizeof(name) - 1) == 0) {
+			const char *origin;
+
+			if (seen_origin || nl == NULL) {
+				*origin_r = NULL;
+				return FALSE; /* ambiguous or incomplete Origin */
+			}
+			seen_origin = TRUE;
+			value_start = sizeof(name) - 1;
+			while (value_start < len && (line[value_start] == ' ' ||
+						    line[value_start] == '\t'))
+				value_start++;
+			value_len = len - value_start;
+			while (value_len > 0 &&
+			       (line[value_start + value_len - 1] == ' ' ||
+				line[value_start + value_len - 1] == '\t'))
+				value_len--;
+			origin = t_strndup(line + value_start, value_len);
+			if (jmap_cors_origin_allowed(cors_origins, origin)) {
+				*origin_r = origin;
+				found = TRUE;
+			}
+		}
+		if (nl == NULL)
+			break;
+		pos = (size_t)(nl - data) + 1;
+	}
+	return found;
+}
+
 void jmap_http_write_response(struct ostream *output, unsigned int status,
 			      const char *reason, const char *content_type,
 			      const char *body, size_t body_len,
-			      const char *extra_headers)
+			      const char *extra_headers, const char *cors_origin)
 {
 	string_t *hdr = t_str_new(512);
 
@@ -244,6 +318,12 @@ void jmap_http_write_response(struct ostream *output, unsigned int status,
 	str_printfa(hdr, "\r\nContent-Length: %zu\r\n", body_len);
 	str_append(hdr, "Cache-Control: no-store\r\n");
 	str_append(hdr, "X-Content-Type-Options: nosniff\r\n");
+	str_append(hdr, "Vary: Origin\r\n");
+	if (jmap_cors_origin_is_valid(cors_origin)) {
+		str_printfa(hdr, "Access-Control-Allow-Origin: %s\r\n"
+			    "Access-Control-Allow-Credentials: true\r\n",
+			    cors_origin);
+	}
 	if (extra_headers != NULL && extra_headers[0] != '\0') {
 		str_append(hdr, extra_headers);
 		if (hdr->used < 2 || str_data(hdr)[hdr->used - 2] != '\r' ||
@@ -259,7 +339,8 @@ void jmap_http_write_response(struct ostream *output, unsigned int status,
 
 void jmap_http_write_problem(struct ostream *output, unsigned int status,
 			     const char *type, const char *title,
-			     const char *detail, const char *extra_headers)
+			     const char *detail, const char *extra_headers,
+			     const char *cors_origin)
 {
 	string_t *body = t_str_new(512);
 
@@ -273,5 +354,5 @@ void jmap_http_write_problem(struct ostream *output, unsigned int status,
 	jmap_http_write_response(output, status, title,
 				 "application/problem+json; charset=utf-8",
 				 (const char *)str_data(body), str_len(body),
-				 extra_headers);
+				 extra_headers, cors_origin);
 }

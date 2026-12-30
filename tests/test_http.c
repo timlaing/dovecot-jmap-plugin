@@ -99,6 +99,10 @@ static int test_parse(void)
 	ret |= expect_parse("unsupported-method",
 		"PUT /jmap/ HTTP/1.1\r\n\r\n",
 		strlen("PUT /jmap/ HTTP/1.1\r\n\r\n"), 1024, JMAP_HTTP_ERROR);
+	ret |= expect_parse("preflight-method",
+		"OPTIONS /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n\r\n",
+		strlen("OPTIONS /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n\r\n"),
+		1024, JMAP_HTTP_OK);
 	ret |= expect_parse("invalid-target",
 		"GET target HTTP/1.1\r\n\r\n",
 		strlen("GET target HTTP/1.1\r\n\r\n"), 1024, JMAP_HTTP_ERROR);
@@ -205,7 +209,7 @@ static int test_problem_escaping(void)
 	out = o_stream_create_buffer(buf);
 	jmap_http_write_problem(out, 401,
 		"urn:ietf:params:jmap:error:authenticationFail",
-		"Authentication Failed", "bad \"quote\" <script>", NULL);
+		"Authentication Failed", "bad \"quote\" <script>", NULL, NULL);
 	o_stream_flush(out);
 	data = (const char *)str_data(buf);
 	size = str_len(buf);
@@ -226,7 +230,7 @@ static int test_problem_escaping(void)
 	jmap_http_write_problem(out, 401,
 		"urn:ietf:params:jmap:error:authenticationFail",
 		"Authentication Failed", "detail",
-		"WWW-Authenticate: Basic realm=\"JMAP\"");
+		"WWW-Authenticate: Basic realm=\"JMAP\"", NULL);
 	o_stream_flush(out);
 	data = (const char *)str_data(buf);
 	if (strstr(data, "WWW-Authenticate: Basic realm=\"JMAP\"\r\n"
@@ -239,12 +243,117 @@ static int test_problem_escaping(void)
 	return 0;
 }
 
+static int test_cors_response(void)
+{
+	string_t *buf = t_str_new(512);
+	struct ostream *out;
+	const char *allowed = "https://client.example.invalid";
+	const char *data;
+
+	if (!jmap_cors_preflight_target("/.well-known/jmap", "/jmap/") ||
+	    !jmap_cors_preflight_target("/jmap/session?x=1", "/jmap/") ||
+	    jmap_cors_preflight_target("/other", "/jmap/")) {
+		fprintf(stderr, "preflight target detection incorrect\n");
+		return 1;
+	}
+	out = o_stream_create_buffer(buf);
+	jmap_http_write_response(out, 204, "No Content",
+		"text/plain; charset=utf-8", "", 0, NULL, allowed);
+	o_stream_flush(out);
+	data = str_c(buf);
+	if (strstr(data, "Vary: Origin\r\n") == NULL ||
+	    strstr(data, "Access-Control-Allow-Origin: https://client.example.invalid\r\n")
+		    == NULL ||
+	    strstr(data, "Access-Control-Allow-Credentials: true\r\n") == NULL) {
+		fprintf(stderr, "allowed-origin response missing CORS headers:\n%s\n",
+			data);
+		return 1;
+	}
+	o_stream_unref(&out);
+
+	/* Wildcards and malformed origins must never be emitted. */
+	buf = t_str_new(256);
+	out = o_stream_create_buffer(buf);
+	jmap_http_write_problem(out, 401,
+		"urn:ietf:params:jmap:error:authenticationFail",
+		"Authentication Failed", "Invalid credentials", NULL, "*");
+	o_stream_flush(out);
+	data = str_c(buf);
+	if (strstr(data, "Access-Control-") != NULL ||
+	    strstr(data, "Vary: Origin\r\n") == NULL) {
+		fprintf(stderr, "wildcard origin leaked into response:\n%s\n",
+			data);
+		return 1;
+	}
+	o_stream_unref(&out);
+	return 0;
+}
+
+static int test_extract_allowed_origin(void)
+{
+	static const char list[] = "https://client.example.invalid, "
+		"https://[::1]:8443";
+	static const struct {
+		const char *data;
+		const char *cors_origins;
+		bool expect;
+		const char *origin;
+	} cases[] = {
+		{ "GET /jmap/ HTTP/1.1\r\n"
+		  "Host: example.invalid\r\n"
+		  "Origin: https://client.example.invalid\r\n\r\n",
+		  list, TRUE, "https://client.example.invalid" },
+		{ "GET /jmap/ HTTP/1.1\r\norigin:\t https://[::1]:8443 \r\n",
+		  list, TRUE, "https://[::1]:8443" },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.inv",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://evil.example.invalid\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n"
+		  "Origin: https://evil.example.invalid\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://evil.example.invalid\r\n"
+		  "Origin: https://client.example.invalid\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n"
+		  "Bad: a\x01b\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n",
+		  "", FALSE, NULL },
+		{ NULL, NULL, FALSE, NULL }
+	};
+	unsigned int i;
+
+	for (i = 0; cases[i].data != NULL; i++) {
+		const char *origin = "unset";
+		bool ret = jmap_http_extract_allowed_origin(cases[i].data,
+			strlen(cases[i].data), cases[i].cors_origins, &origin);
+
+		if (ret != cases[i].expect ||
+		    (ret && strcmp(origin, cases[i].origin) != 0) ||
+		    (!ret && origin != NULL)) {
+			fprintf(stderr, "extract origin case %u failed: "
+				"got %d/%s expected %d/%s\n", i, (int)ret,
+				origin == NULL ? "(null)" : origin,
+				(int)cases[i].expect,
+				cases[i].origin == NULL ? "(null)" :
+				cases[i].origin);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int main(void)
 {
 	int ret;
 
 	T_BEGIN {
-		ret = (test_parse() != 0 || test_problem_escaping() != 0) ? 1 : 0;
+		ret = (test_parse() != 0 || test_problem_escaping() != 0 ||
+		       test_cors_response() != 0 ||
+		       test_extract_allowed_origin() != 0) ? 1 : 0;
 	} T_END;
 	if (ret != 0) {
 		fprintf(stderr, "http tests failed\n");

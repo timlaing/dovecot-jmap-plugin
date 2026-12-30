@@ -5,10 +5,12 @@
  */
 
 #include "lib.h"
+#include "net.h"
 #include "str.h"
 #include "jmap-settings.h"
 
 #include <string.h>
+#include <sys/socket.h>
 
 static const struct jmap_settings jmap_default_settings = {
 	.jmap_enabled = FALSE,
@@ -25,7 +27,172 @@ static const struct jmap_settings jmap_default_settings = {
 	.jmap_io_timeout_msecs = JMAP_DEFAULT_IO_TIMEOUT_MSECS,
 	.jmap_audit_log = TRUE,
 	.jmap_allow_plain_auth = FALSE,
+	.jmap_cors_origins = "",
 };
+
+static bool jmap_cors_port_is_valid(const char *p)
+{
+	unsigned int port = 0;
+
+	if (*p == '\0' || p[0] == '0' || strlen(p) > 5)
+		return FALSE;
+	for (; *p != '\0'; p++) {
+		if (*p < '0' || *p > '9')
+			return FALSE;
+		port = port * 10 + (unsigned int)(*p - '0');
+	}
+	return port >= 1 && port <= 65535;
+}
+
+bool jmap_cors_origin_is_valid(const char *origin)
+{
+	static const char scheme[] = "https://";
+	const char *host, *colon, *after_host;
+	size_t host_len, i;
+	struct ip_addr ip;
+
+	if (origin == NULL || strlen(origin) > JMAP_CORS_MAX_ORIGIN_LEN ||
+	    strncmp(origin, scheme, sizeof(scheme) - 1) != 0)
+		return FALSE;
+	host = origin + sizeof(scheme) - 1;
+	if (host[0] == '[') {
+		/* Bracketed IPv6 literal, serialized canonically by browsers. */
+		char literal[46];
+		const char *end = strchr(host + 1, ']');
+
+		if (end == NULL)
+			return FALSE;
+		host_len = (size_t)(end - (host + 1));
+		if (host_len == 0 || host_len > 45)
+			return FALSE;
+		memcpy(literal, host + 1, host_len);
+		literal[host_len] = '\0';
+		if (strchr(literal, '%') != NULL ||
+		    strchr(literal, '.') != NULL ||
+		    net_addr2ip(literal, &ip) != 0 || ip.family != AF_INET6 ||
+		    strcmp(literal, net_ip2addr(&ip)) != 0)
+			return FALSE;
+		after_host = end + 1;
+	} else {
+		colon = strchr(host, ':');
+		host_len = colon == NULL ? strlen(host) : (size_t)(colon - host);
+		if (host_len == 0 || host_len > 253)
+			return FALSE;
+		i = 0;
+		while (i < host_len) {
+			size_t start = i, label_len;
+
+			while (i < host_len &&
+			       ((host[i] >= 'a' && host[i] <= 'z') ||
+				(host[i] >= '0' && host[i] <= '9') ||
+				host[i] == '-'))
+				i++;
+			label_len = i - start;
+			if (label_len == 0 || label_len > 63 ||
+			    host[start] == '-' || host[i - 1] == '-')
+				return FALSE;
+			if (i == host_len)
+				break;
+			if (host[i] != '.')
+				return FALSE;
+			i++;
+		}
+		after_host = colon;
+	}
+	if (after_host == NULL || *after_host == '\0')
+		return TRUE;
+	return *after_host == ':' && jmap_cors_port_is_valid(after_host + 1);
+}
+
+bool jmap_cors_origins_valid(const char *value, const char **error_r)
+{
+	size_t seen_off[JMAP_CORS_MAX_ORIGINS];
+	size_t seen_len[JMAP_CORS_MAX_ORIGINS];
+	unsigned int count = 0;
+	const char *p, *comma;
+
+	if (value == NULL || value[0] == '\0')
+		return TRUE;
+	if (strlen(value) > JMAP_CORS_MAX_VALUE_LEN) {
+		*error_r = "jmap_cors_origins is too long (maximum 4096 bytes)";
+		return FALSE;
+	}
+	p = value;
+	for (;;) {
+		char origin[JMAP_CORS_MAX_ORIGIN_LEN + 1];
+		size_t len;
+		unsigned int i;
+
+		while (*p == ' ' || *p == '\t')
+			p++;
+		comma = strchr(p, ',');
+		len = comma == NULL ? strlen(p) : (size_t)(comma - p);
+		while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t'))
+			len--;
+		if (len == 0) {
+			*error_r = "jmap_cors_origins contains an empty origin";
+			return FALSE;
+		}
+		if (len > JMAP_CORS_MAX_ORIGIN_LEN) {
+			*error_r = "jmap_cors_origins contains an overlong origin";
+			return FALSE;
+		}
+		memcpy(origin, p, len);
+		origin[len] = '\0';
+		if (!jmap_cors_origin_is_valid(origin)) {
+			*error_r = "jmap_cors_origins requires exact lowercase "
+				"HTTPS origins with optional port, no wildcards";
+			return FALSE;
+		}
+		for (i = 0; i < count; i++) {
+			if (seen_len[i] == len &&
+			    memcmp(value + seen_off[i], p, len) == 0) {
+				*error_r = "jmap_cors_origins contains a duplicate origin";
+				return FALSE;
+			}
+		}
+		if (count >= JMAP_CORS_MAX_ORIGINS) {
+			*error_r = "jmap_cors_origins exceeds 16 origins";
+			return FALSE;
+		}
+		seen_off[count] = (size_t)(p - value);
+		seen_len[count] = len;
+		count++;
+		if (comma == NULL)
+			break;
+		p = comma + 1;
+	}
+	return TRUE;
+}
+
+bool jmap_cors_origin_allowed(const char *cors_origins, const char *origin)
+{
+	const char *p, *comma;
+	size_t origin_len;
+
+	if (!jmap_cors_origin_is_valid(origin))
+		return FALSE;
+	if (cors_origins == NULL || cors_origins[0] == '\0')
+		return FALSE;
+	origin_len = strlen(origin);
+	p = cors_origins;
+	for (;;) {
+		size_t len;
+
+		while (*p == ' ' || *p == '\t')
+			p++;
+		comma = strchr(p, ',');
+		len = comma == NULL ? strlen(p) : (size_t)(comma - p);
+		while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t'))
+			len--;
+		if (len == origin_len && memcmp(p, origin, len) == 0)
+			return TRUE;
+		if (comma == NULL)
+			break;
+		p = comma + 1;
+	}
+	return FALSE;
+}
 
 bool jmap_settings_check(void *set, pool_t pool ATTR_UNUSED,
 			 const char **error_r)
@@ -119,6 +286,8 @@ bool jmap_settings_check(void *set, pool_t pool ATTR_UNUSED,
 		*error_r = "jmap_submission_sink is too long (maximum 512 bytes)";
 		return FALSE;
 	}
+	if (!jmap_cors_origins_valid(s->jmap_cors_origins, error_r))
+		return FALSE;
 	return TRUE;
 }
 
@@ -139,6 +308,7 @@ static const struct setting_define jmap_setting_defines[] = {
 	DEF(UINT("jmap_io_timeout_msecs", jmap_io_timeout_msecs, struct jmap_settings)),
 	DEF(BOOL("jmap_audit_log", jmap_audit_log, struct jmap_settings)),
 	DEF(BOOL("jmap_allow_plain_auth", jmap_allow_plain_auth, struct jmap_settings)),
+	DEF(STR("jmap_cors_origins", jmap_cors_origins, struct jmap_settings)),
 	SETTING_DEFINE_LIST_END
 };
 

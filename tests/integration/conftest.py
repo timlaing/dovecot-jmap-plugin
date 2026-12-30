@@ -68,6 +68,7 @@ jmap_port = {port}
 jmap_max_request_size = 4096
 jmap_max_concurrent_requests = 64
 jmap_submission_sink = 127.0.0.1:2525
+{cors}
 """
 
 
@@ -80,14 +81,21 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def http_request(
-    port, path, user=None, password=None, body=None, content_type="application/json", method=None
+    port,
+    path,
+    user=None,
+    password=None,
+    body=None,
+    content_type="application/json",
+    method=None,
+    headers=None,
 ):
     url = f"http://127.0.0.1:{port}{path}"
     data = None
-    headers = {}
+    headers = dict(headers or {})
     if body is not None:
         data = body.encode() if isinstance(body, str) else body
-        headers["Content-Type"] = content_type
+        headers.setdefault("Content-Type", content_type)
     if user is not None:
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         headers["Authorization"] = f"Basic {token}"
@@ -99,6 +107,29 @@ def http_request(
             return resp.status, dict(resp.headers), resp.read().decode()
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers), exc.read().decode()
+
+
+def _send_raw(port, data, pause=0.0):
+    """Send raw bytes on a synthetic worker port and collect the response."""
+    if isinstance(data, str):
+        data = data.encode()
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
+        try:
+            sock.sendall(data)
+        except OSError:
+            pass
+        if pause > 0:
+            time.sleep(pause)
+        chunks = []
+        while True:
+            try:
+                chunk = sock.recv(65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
 
 
 def wait_port(port, timeout=10.0):
@@ -158,12 +189,20 @@ class JmapEnv:
         self.dovecot = None
         self.worker = None
         self.disabled_worker = None
+        self.cors_disabled_worker = None
         self.conf = os.path.join(self.root, "dovecot.conf")
         self.disabled_conf = os.path.join(self.root, "dovecot-disabled.conf")
+        self.cors_disabled_conf = os.path.join(self.root, "dovecot-cors-disabled.conf")
+        cors = (
+            "jmap_cors_origins = https://client.example.invalid, "
+            "https://app.example.invalid:8443, https://[::1]:8443"
+        )
         with open(self.conf, "w") as out:
-            out.write(DOVECOT_CONF.format(root=self.root, enabled="yes", port=18090))
+            out.write(DOVECOT_CONF.format(root=self.root, enabled="yes", port=18090, cors=cors))
         with open(self.disabled_conf, "w") as out:
-            out.write(DOVECOT_CONF.format(root=self.root, enabled="no", port=18091))
+            out.write(DOVECOT_CONF.format(root=self.root, enabled="no", port=18091, cors=cors))
+        with open(self.cors_disabled_conf, "w") as out:
+            out.write(DOVECOT_CONF.format(root=self.root, enabled="no", port=18092, cors=""))
         self._start()
 
     def _start(self):
@@ -198,6 +237,12 @@ class JmapEnv:
             stderr=subprocess.DEVNULL,
         )
         assert wait_port(18091), "disabled JMAP worker did not start"
+        self.cors_disabled_worker = subprocess.Popen(
+            [os.path.join(BUILD_DIR, "dovecot-jmap-http"), "-c", self.cors_disabled_conf],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        assert wait_port(18092), "CORS-disabled JMAP worker did not start"
 
     def close(self):
         if (
@@ -210,7 +255,7 @@ class JmapEnv:
                 print(f"JMAP worker exited with {self.worker.returncode}", file=sys.stderr)
                 with open(log_path, encoding="utf-8", errors="replace") as log:
                     print(log.read()[-4000:], file=sys.stderr)
-        for proc in (self.disabled_worker, self.worker, self.sink):
+        for proc in (self.cors_disabled_worker, self.disabled_worker, self.worker, self.sink):
             stop_proc(proc)
         if self.dovecot is not None and self.dovecot.poll() is None:
             subprocess.run(

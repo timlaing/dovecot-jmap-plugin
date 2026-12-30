@@ -24,6 +24,7 @@ struct jmap_request_context {
 	struct ostream *output;
 	const char *request_id;
 	const char *state_dir;
+	const char *cors_origin;
 };
 
 void jmap_worker_handle(struct jmap_request_context *ctx);

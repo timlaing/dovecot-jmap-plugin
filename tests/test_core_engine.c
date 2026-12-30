@@ -89,7 +89,8 @@ static int test_error_helpers(void)
 	json_tree_unref(&tree);
 
 	out = o_stream_create_buffer(buf);
-	jmap_error_problem(out, JMAP_ERROR_NOT_IMPLEMENTED, "unsupported", NULL);
+	jmap_error_problem(out, JMAP_ERROR_NOT_IMPLEMENTED, "unsupported",
+			   NULL, NULL);
 	o_stream_flush(out);
 	if (strstr(str_c(buf), "HTTP/1.1 501 ") == NULL ||
 	    strstr(str_c(buf), "notImplemented") == NULL) {

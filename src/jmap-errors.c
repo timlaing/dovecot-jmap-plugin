@@ -97,7 +97,8 @@ struct json_tree *jmap_error_object(enum jmap_error_kind kind,
 }
 
 void jmap_error_problem(struct ostream *output, enum jmap_error_kind kind,
-			const char *detail, const char *extra_headers)
+			const char *detail, const char *extra_headers,
+			const char *cors_origin)
 {
 	struct json_tree *tree;
 	unsigned int status = jmap_error_status(kind);
@@ -108,13 +109,13 @@ void jmap_error_problem(struct ostream *output, enum jmap_error_kind kind,
 		jmap_http_write_problem(output, status,
 			"urn:ietf:params:jmap:error:serverError",
 			"Internal Error", "Unable to serialize problem details",
-			extra_headers);
+			extra_headers, cors_origin);
 		return;
 	}
 	text = jmap_json_to_text(tree);
 	jmap_http_write_response(output, status, jmap_error_title(kind),
 		"application/problem+json; charset=utf-8", text, strlen(text),
-		extra_headers);
+		extra_headers, cors_origin);
 	json_tree_unref(&tree);
 }
 
