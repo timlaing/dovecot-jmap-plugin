@@ -66,6 +66,8 @@ static struct {
 	struct auth_client *auth;
 	struct mail_storage_service_ctx *storage_ctx;
 	int listen_fd;
+	dev_t listen_dev;
+	ino_t listen_ino;
 	struct io *listen_io;
 	struct jmap_conn *conns;
 	unsigned int conn_count;
@@ -572,16 +574,80 @@ static void accept_connections(void *context ATTR_UNUSED)
 	}
 }
 
-/* Socket file permissions are the local access control in Unix-socket mode:
-   only the owner and members of the dovecot group may reach the proxy. */
-static void unix_socket_set_permissions(const char *path)
+/* net_listen_unix_unlink_stale() unlinks any existing path whose connect()
+   fails with ECONNREFUSED, including regular files on Linux. Refuse to start
+   when the configured path exists but is not a socket. */
+static void unix_socket_check_path(const char *path)
 {
-	struct group *gr = getgrnam("dovecot");
+	struct stat st;
 
-	if (gr != NULL && chown(path, (uid_t)-1, gr->gr_gid) < 0)
-		i_fatal("chown(%s): %m", path);
-	if (chmod(path, 0660) < 0)
+	if (lstat(path, &st) < 0) {
+		if (errno != ENOENT)
+			i_fatal("lstat(%s): %m", path);
+		return;
+	}
+	if (!S_ISSOCK(st.st_mode))
+		i_fatal("jmap_unix_socket '%s' exists and is not a socket", path);
+}
+
+static struct group *unix_socket_resolve_group(const char *group_name)
+{
+	struct group *gr = getgrnam(group_name);
+
+	if (gr == NULL)
+		i_fatal("jmap_unix_socket_group '%s' does not exist", group_name);
+	return gr;
+}
+
+/* Socket file permissions are the local access control in Unix-socket mode:
+   only the owner and members of the configured group may reach the proxy. */
+static void unix_socket_set_permissions(const char *path,
+					const struct group *gr)
+{
+	if (chown(path, (uid_t)-1, gr->gr_gid) < 0) {
+		int saved_errno = errno;
+		(void)unlink(path);
+		errno = saved_errno;
+		i_fatal("chown(%s) to group '%s' failed: %m "
+			"(run the worker with CAP_CHOWN or in that group)",
+			path, gr->gr_name);
+	}
+	if (chmod(path, 0660) < 0) {
+		int saved_errno = errno;
+		(void)unlink(path);
+		errno = saved_errno;
 		i_fatal("chmod(%s): %m", path);
+	}
+}
+
+static void unix_socket_record_inode(const char *path)
+{
+	struct stat st;
+
+	if (lstat(path, &st) < 0)
+		i_fatal("lstat(%s): %m", path);
+	if (!S_ISSOCK(st.st_mode))
+		i_fatal("jmap_unix_socket '%s' is not a socket after binding", path);
+	worker.listen_dev = st.st_dev;
+	worker.listen_ino = st.st_ino;
+}
+
+static void unix_socket_unlink_on_shutdown(const char *path)
+{
+	struct stat st;
+
+	if (lstat(path, &st) < 0) {
+		if (errno != ENOENT)
+			i_error("lstat(%s): %m", path);
+		return;
+	}
+	/* Only unlink the socket this process bound; never delete a replacement
+	   file or a non-socket left at the path. */
+	if (!S_ISSOCK(st.st_mode) || st.st_dev != worker.listen_dev ||
+	    st.st_ino != worker.listen_ino)
+		return;
+	if (unlink(path) < 0)
+		i_error("unlink(%s): %m", path);
 }
 
 static const char *get_auth_socket_path(void)
@@ -625,6 +691,7 @@ int main(int argc, char **argv)
 	struct ip_addr ip;
 	in_port_t port = 0;
 	const char *auth_socket, *unix_socket, *listen_desc;
+	struct group *unix_group = NULL;
 	int c;
 
 	/* A client that keeps writing after we reject and close its connection
@@ -662,11 +729,21 @@ int main(int argc, char **argv)
 	if (unix_socket[0] != '\0') {
 		/* Socket permissions are the local access control, so the TCP
 		   loopback / jmap_allow_plain_auth gate does not apply. */
-		worker.listen_fd = net_listen_unix_unlink_stale(unix_socket, 64);
+		unix_socket_check_path(unix_socket);
+		unix_group = unix_socket_resolve_group(
+			worker.settings->jmap_unix_socket_group);
+		{
+			/* Avoid any window where the socket is group/world
+			   accessible before chown/chmod to 0660. */
+			mode_t old_umask = umask(0077);
+			worker.listen_fd = net_listen_unix_unlink_stale(unix_socket, 64);
+			umask(old_umask);
+		}
 		if (worker.listen_fd < 0)
 			i_fatal("net_listen_unix_unlink_stale(%s) failed: %m",
 				unix_socket);
-		unix_socket_set_permissions(unix_socket);
+		unix_socket_set_permissions(unix_socket, unix_group);
+		unix_socket_record_inode(unix_socket);
 		net_set_nonblock(worker.listen_fd, TRUE);
 		listen_desc = t_strconcat("unix:", unix_socket, NULL);
 	} else {
@@ -697,9 +774,8 @@ int main(int argc, char **argv)
 	io_remove(&worker.listen_io);
 	if (close(worker.listen_fd) < 0)
 		i_error("close(listener): %m");
-	if (unix_socket[0] != '\0' && unlink(unix_socket) < 0 &&
-	    errno != ENOENT)
-		i_error("unlink(%s): %m", unix_socket);
+	if (unix_socket[0] != '\0')
+		unix_socket_unlink_on_shutdown(unix_socket);
 	mail_storage_service_deinit(&worker.storage_ctx);
 	auth_client_deinit(&worker.auth);
 	child_wait_deinit();

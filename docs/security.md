@@ -22,13 +22,16 @@ for the full policy.
   deploying TLS termination on a trusted proxy; otherwise the worker refuses
   to start.
 - For same-host reverse proxies, `jmap_unix_socket` replaces the TCP listener
-  with an `AF_UNIX` socket created with mode `0660` and group `dovecot` (when
-  that group exists). Only the socket owner and users in the `dovecot` group
-  (such as the Apache/nginx proxy user) can reach the API; filesystem
-  permissions replace the TCP loopback / `jmap_allow_plain_auth` gate. The
-  path must be absolute, <= 512 bytes, without a trailing `/` or control
-  characters; stale sockets are unlinked on startup and the socket is unlinked
-  on clean shutdown. TLS still terminates at the proxy.
+  with an `AF_UNIX` socket created under `umask(0077)` and then set to mode
+  `0660` with group `jmap_unix_socket_group` (default `dovecot`). Only the
+  socket owner and users in that group (such as the Apache/nginx proxy user)
+  can reach the API; filesystem permissions replace the TCP loopback /
+  `jmap_allow_plain_auth` gate. The path must be absolute, <= 107 bytes on
+  Linux (`sun_path - 1`), without a trailing `/` or control characters;
+  non-socket files at that path cause a fatal error, stale sockets are unlinked
+  on startup, and shutdown unlinks only the socket inode bound by this process.
+  A missing group or a failed `chown` fails closed. TLS still terminates at the
+  proxy, which must forward both `/.well-known/jmap` and `/jmap/`.
 - Uploaded blobs and state journals are stored per account under Dovecot's
   `state_dir`/`base_dir` with mode-0700 directories and bounded lifetimes;
   identical content uploaded by different accounts never shares a lookup path.
