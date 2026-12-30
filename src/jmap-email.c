@@ -11,6 +11,7 @@
 #include "mail-storage.h"
 #include "mail-search.h"
 #include "mail-search-build.h"
+#include "message-address.h"
 #include "message-part.h"
 #include "sha2.h"
 #include "str.h"
@@ -19,9 +20,11 @@
 #include "jmap-errors.h"
 #include "jmap-json.h"
 #include "jmap-mailbox.h"
+#include "jmap-read-methods.h"
 
 #include <ctype.h>
 #include <string.h>
+#include <time.h>
 
 static const char *jmap_sha256_prefix(const char *input, const char *prefix,
 				      unsigned int hex_len)
@@ -88,6 +91,67 @@ static bool jmap_mail_part_is_attachment(const struct message_part *part,
 	return FALSE;
 }
 
+static const char *jmap_iso_utc(time_t t)
+{
+	struct tm tm;
+	static char buf[32];
+
+	if (gmtime_r(&t, &tm) == NULL)
+		return "1970-01-01T00:00:00Z";
+	if (strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm) == 0)
+		return "1970-01-01T00:00:00Z";
+	return buf;
+}
+
+static void jmap_serialize_addresses(struct json_tree_node *root,
+				     const char *name, const char *value)
+{
+	struct json_tree_node *arr = json_tree_node_add_array(root, name);
+	struct message_address *addr;
+
+	if (value == NULL)
+		return;
+	addr = message_address_parse(pool_datastack_create(),
+		(const unsigned char *)value, strlen(value), 32, 0);
+	for (; addr != NULL; addr = addr->next) {
+		struct json_tree_node *obj;
+		string_t *email = t_str_new(128);
+
+		if (addr->mailbox != NULL && addr->mailbox[0] != '\0') {
+			str_append(email, addr->mailbox);
+			if (addr->domain != NULL && addr->domain[0] != '\0') {
+				str_append_c(email, '@');
+				str_append(email, addr->domain);
+			}
+		}
+		obj = json_tree_node_add_object(arr, NULL);
+		(void)json_tree_node_add_string(obj, "name",
+			addr->name == NULL ? "" : addr->name);
+		(void)json_tree_node_add_string(obj, "email", str_c(email));
+	}
+}
+
+static void jmap_serialize_message_ids(struct json_tree_node *root,
+				       const char *name, const char *value)
+{
+	struct json_tree_node *arr = json_tree_node_add_array(root, name);
+	const char *p = value;
+
+	while (p != NULL && *p != '\0') {
+		const char *lt = strchr(p, '<');
+		const char *gt;
+
+		if (lt == NULL)
+			break;
+		gt = strchr(lt + 1, '>');
+		if (gt == NULL)
+			break;
+		(void)json_tree_node_add_string(arr, NULL,
+			t_strndup(lt + 1, (size_t)(gt - lt - 1)));
+		p = gt + 1;
+	}
+}
+
 static void jmap_serialize_body_structure(struct json_tree_node *root,
 					  const struct jmap_email_record *rec)
 {
@@ -102,6 +166,24 @@ static void jmap_serialize_body_structure(struct json_tree_node *root,
 	(void)json_tree_node_add_boolean(body, "isEncodingProblem", FALSE);
 	(void)json_tree_node_add_boolean(body, "isTruncated",
 					 rec->body_truncated);
+}
+
+static void jmap_serialize_body_part(struct json_tree_node *arr,
+				     const struct jmap_email_record *rec)
+{
+	struct json_tree_node *part = json_tree_node_add_object(arr, NULL);
+
+	(void)json_tree_node_add_string(part, "partId",
+		t_strdup_printf("%s_1", rec->blob_id));
+	(void)json_tree_node_add_string(part, "blobId", rec->blob_id);
+	(void)json_tree_node_add_string(part, "type", "text/plain");
+	(void)json_tree_node_add_number_int(part, "size",
+		strlen(rec->body_value == NULL ? "" : rec->body_value));
+	(void)json_tree_node_add_null(part, "name");
+	(void)json_tree_node_add_null(part, "disposition");
+	(void)json_tree_node_add_null(part, "cid");
+	(void)json_tree_node_add_null(part, "language");
+	(void)json_tree_node_add_null(part, "location");
 }
 
 static void jmap_serialize_headers(struct json_tree_node *root,
@@ -121,54 +203,166 @@ static void jmap_serialize_headers(struct json_tree_node *root,
 	}
 }
 
+static bool jmap_want_property(const struct json_tree_node *properties,
+			       const char *name)
+{
+	struct json_tree_node *child;
+
+	if (properties == NULL || !json_tree_node_is_array(properties))
+		return TRUE;
+	for (child = json_tree_node_get_child(properties); child != NULL;
+	     child = json_tree_node_get_next(child)) {
+		const char *prop = jmap_json_str(child);
+		if (prop != NULL && strcmp(prop, name) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static void jmap_serialize_custom_header(struct json_tree_node *root,
+					 const struct jmap_email_record *rec,
+					 const char *prop)
+{
+	const char *wanted = prop + strlen("header:");
+	const char *suffix = strrchr(wanted, ':');
+	unsigned int i, count = array_count(&rec->header_names);
+	struct json_tree_node *arr;
+
+	if (suffix != NULL)
+		wanted = t_strndup(wanted, (size_t)(suffix - wanted));
+	arr = json_tree_node_add_array(root, prop);
+	for (i = 0; i < count; i++) {
+		const char *const *names = array_idx(&rec->header_names, i);
+		const char *const *values = array_idx(&rec->header_values, i);
+		struct json_tree_node *h;
+
+		if (strcasecmp(*names, wanted) != 0)
+			continue;
+		h = json_tree_node_add_object(arr, NULL);
+		(void)json_tree_node_add_string(h, "name", *names);
+		(void)json_tree_node_add_string(h, "value", *values);
+	}
+}
+
 struct json_tree *jmap_email_serialize(const struct jmap_email_record *rec)
 {
-	struct json_tree_node *root, *mailbox_ids, *keywords;
+	return jmap_email_serialize_filtered(rec, NULL, NULL, FALSE, 0);
+}
+
+struct json_tree *
+jmap_email_serialize_filtered(const struct jmap_email_record *rec,
+			      const struct json_tree_node *properties,
+			      const struct json_tree_node *body_properties,
+			      bool fetch_all_body_values,
+			      unsigned int max_body_value_bytes)
+{
+	struct json_tree_node *root, *mailbox_ids, *keywords, *body_values;
+	struct json_tree_node *child;
 	struct json_tree *tree;
 	unsigned int i, count;
+	const char *part_id = t_strdup_printf("%s_1", rec->blob_id);
 
 	if (!json_tree_create_object(&root))
 		return NULL;
 	tree = json_tree_node_get_tree(root);
 	(void)json_tree_node_add_string(root, "id", rec->id);
-	(void)json_tree_node_add_string(root, "blobId", rec->blob_id);
-	(void)json_tree_node_add_string(root, "threadId", rec->thread_id);
-	(void)json_tree_node_add_number_int(root, "size", rec->size);
-	(void)json_tree_node_add_number_int(root, "receivedAt",
-					    (uintmax_t)rec->received_at);
-	if (rec->subject != NULL)
+	if (jmap_want_property(properties, "blobId"))
+		(void)json_tree_node_add_string(root, "blobId", rec->blob_id);
+	if (jmap_want_property(properties, "threadId"))
+		(void)json_tree_node_add_string(root, "threadId", rec->thread_id);
+	if (jmap_want_property(properties, "size"))
+		(void)json_tree_node_add_number_int(root, "size", rec->size);
+	if (jmap_want_property(properties, "receivedAt"))
+		(void)json_tree_node_add_string(root, "receivedAt",
+			jmap_iso_utc(rec->received_at));
+	if (jmap_want_property(properties, "sentAt"))
+		(void)json_tree_node_add_string(root, "sentAt",
+			rec->date == NULL ? jmap_iso_utc(rec->received_at) :
+			rec->date);
+	if (jmap_want_property(properties, "subject") && rec->subject != NULL)
 		(void)json_tree_node_add_string(root, "subject", rec->subject);
-	if (rec->from != NULL)
-		(void)json_tree_node_add_string(root, "from", rec->from);
-	if (rec->to != NULL)
-		(void)json_tree_node_add_string(root, "to", rec->to);
-	mailbox_ids = json_tree_node_add_object(root, "mailboxIds");
-	count = array_count(&rec->mailbox_ids);
-	for (i = 0; i < count; i++) {
-		const char *const *id = array_idx(&rec->mailbox_ids, i);
-		(void)json_tree_node_add_true(mailbox_ids, *id);
+	if (jmap_want_property(properties, "from"))
+		jmap_serialize_addresses(root, "from", rec->from);
+	if (jmap_want_property(properties, "to"))
+		jmap_serialize_addresses(root, "to", rec->to);
+	if (jmap_want_property(properties, "cc"))
+		jmap_serialize_addresses(root, "cc", rec->cc);
+	if (jmap_want_property(properties, "bcc"))
+		jmap_serialize_addresses(root, "bcc", rec->bcc);
+	if (jmap_want_property(properties, "messageId"))
+		jmap_serialize_message_ids(root, "messageId", rec->message_id);
+	if (jmap_want_property(properties, "inReplyTo"))
+		jmap_serialize_message_ids(root, "inReplyTo", rec->in_reply_to);
+	if (jmap_want_property(properties, "references"))
+		jmap_serialize_message_ids(root, "references", rec->references);
+	if (jmap_want_property(properties, "preview")) {
+		const char *body = rec->body_value == NULL ? "" : rec->body_value;
+		(void)json_tree_node_add_string(root, "preview",
+			t_strndup(body, strlen(body) > 256 ? 256 :
+				  strlen(body)));
 	}
-	keywords = json_tree_node_add_object(root, "keywords");
-	count = array_count(&rec->keywords);
-	for (i = 0; i < count; i++) {
-		const char *const *kw = array_idx(&rec->keywords, i);
-		(void)json_tree_node_add_true(keywords, *kw);
+	if (jmap_want_property(properties, "mailboxIds")) {
+		mailbox_ids = json_tree_node_add_object(root, "mailboxIds");
+		count = array_count(&rec->mailbox_ids);
+		for (i = 0; i < count; i++) {
+			const char *const *id = array_idx(&rec->mailbox_ids, i);
+			(void)json_tree_node_add_true(mailbox_ids, *id);
+		}
 	}
-	jmap_serialize_headers(root, rec);
-	jmap_serialize_body_structure(root, rec);
-	{
-		struct json_tree_node *bv =
-			json_tree_node_add_object(root, "bodyValues");
-		struct json_tree_node *part =
-			json_tree_node_add_object(bv,
-				t_strdup_printf("%s_1", rec->blob_id));
-		(void)json_tree_node_add_string(part, "value",
-			rec->body_value == NULL ? "" : rec->body_value);
-		(void)json_tree_node_add_boolean(part, "isTruncated",
-			rec->body_truncated);
+	if (jmap_want_property(properties, "keywords")) {
+		keywords = json_tree_node_add_object(root, "keywords");
+		count = array_count(&rec->keywords);
+		for (i = 0; i < count; i++) {
+			const char *const *kw = array_idx(&rec->keywords, i);
+			(void)json_tree_node_add_true(keywords, *kw);
+		}
 	}
-	(void)json_tree_node_add_boolean(root, "hasAttachment",
-					 rec->has_attachment);
+	if (jmap_want_property(properties, "hasAttachment"))
+		(void)json_tree_node_add_boolean(root, "hasAttachment",
+						 rec->has_attachment);
+	if (jmap_want_property(properties, "headers"))
+		jmap_serialize_headers(root, rec);
+	if (jmap_want_property(properties, "bodyStructure"))
+		jmap_serialize_body_structure(root, rec);
+	if (jmap_want_property(properties, "textBody")) {
+		struct json_tree_node *arr =
+			json_tree_node_add_array(root, "textBody");
+		jmap_serialize_body_part(arr, rec);
+	}
+	if (jmap_want_property(properties, "htmlBody"))
+		(void)json_tree_node_add_array(root, "htmlBody");
+	if (jmap_want_property(properties, "attachments"))
+		(void)json_tree_node_add_array(root, "attachments");
+	if (jmap_want_property(properties, "bodyValues") ||
+	    fetch_all_body_values) {
+		const char *body = rec->body_value == NULL ? "" : rec->body_value;
+		size_t len = strlen(body);
+		bool truncated = rec->body_truncated;
+
+		if (max_body_value_bytes > 0 && len > max_body_value_bytes) {
+			len = max_body_value_bytes;
+			truncated = TRUE;
+		}
+		body_values = json_tree_node_add_object(root, "bodyValues");
+		{
+			struct json_tree_node *part =
+				json_tree_node_add_object(body_values, part_id);
+			(void)json_tree_node_add_string(part, "value",
+				t_strndup(body, len));
+			(void)json_tree_node_add_boolean(part, "isTruncated",
+							 truncated);
+			(void)json_tree_node_add_boolean(part, "isUTF8", TRUE);
+		}
+	}
+	if (properties != NULL && json_tree_node_is_array(properties)) {
+		for (child = json_tree_node_get_child(properties); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			const char *prop = jmap_json_str(child);
+			if (prop != NULL && strncmp(prop, "header:", 7) == 0)
+				jmap_serialize_custom_header(root, rec, prop);
+		}
+	}
+	(void)body_properties;
 	return tree;
 }
 
@@ -197,8 +391,9 @@ static void jmap_collect_headers(struct mail *mail, pool_t pool,
 				 struct jmap_email_record *rec)
 {
 	static const char *const wanted[] = {
-		"Subject", "From", "To", "Date", "Message-ID",
-		"Content-Type", "Content-Disposition", NULL
+		"Subject", "From", "To", "Cc", "Bcc", "Date", "Message-ID",
+		"In-Reply-To", "References", "List-Unsubscribe",
+		"X-Custom-Header", "Content-Type", "Content-Disposition", NULL
 	};
 	unsigned int i;
 	const char *const *values;
@@ -219,12 +414,24 @@ static void jmap_collect_headers(struct mail *mail, pool_t pool,
 				if (rec->to == NULL &&
 				    strcmp(wanted[i], "To") == 0)
 					rec->to = p_strdup(pool, val);
+				if (rec->cc == NULL &&
+				    strcmp(wanted[i], "Cc") == 0)
+					rec->cc = p_strdup(pool, val);
+				if (rec->bcc == NULL &&
+				    strcmp(wanted[i], "Bcc") == 0)
+					rec->bcc = p_strdup(pool, val);
 				if (rec->date == NULL &&
 				    strcmp(wanted[i], "Date") == 0)
 					rec->date = p_strdup(pool, val);
 				if (rec->message_id == NULL &&
 				    strcmp(wanted[i], "Message-ID") == 0)
 					rec->message_id = p_strdup(pool, val);
+				if (rec->in_reply_to == NULL &&
+				    strcmp(wanted[i], "In-Reply-To") == 0)
+					rec->in_reply_to = p_strdup(pool, val);
+				if (rec->references == NULL &&
+				    strcmp(wanted[i], "References") == 0)
+					rec->references = p_strdup(pool, val);
 			}
 		}
 	}
@@ -361,12 +568,47 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 	ARRAY_TYPE(jmap_email_record) records;
 	ARRAY_TYPE(const_string) requested_ids;
 	const struct json_tree_node *ids_node = jmap_json_member(args, "ids");
+	const struct json_tree_node *properties =
+		jmap_json_member(args, "properties");
+	const struct json_tree_node *body_properties =
+		jmap_json_member(args, "bodyProperties");
+	const struct json_tree_node *fetch_all_node =
+		jmap_json_member(args, "fetchAllBodyValues");
+	const struct json_tree_node *max_bytes_node =
+		jmap_json_member(args, "maxBodyValueBytes");
 	const struct jmap_email_record *rec;
 	const char *error = NULL;
 	struct json_tree_node *list, *not_found;
 	bool ids_all = ids_node == NULL || json_tree_node_is_null(ids_node);
-	unsigned int i, j;
+	bool fetch_all = fetch_all_node != NULL &&
+		json_tree_node_get_type(fetch_all_node) == JSON_TYPE_TRUE;
+	unsigned int max_bytes = 0, i, j;
 
+	if (properties != NULL && !json_tree_node_is_null(properties)) {
+		struct json_tree_node *child;
+		if (!json_tree_node_is_array(properties)) {
+			jmap_set_method_error(response_args,
+				JMAP_ERROR_INVALID_REQUEST,
+				"properties must be an array or null", call_id);
+			return;
+		}
+		for (child = json_tree_node_get_child(properties); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			if (jmap_json_str(child) == NULL) {
+				jmap_set_method_error(response_args,
+					JMAP_ERROR_INVALID_REQUEST,
+					"properties entries must be strings",
+					call_id);
+				return;
+			}
+		}
+	}
+	if (max_bytes_node != NULL && json_tree_node_is_number(max_bytes_node)) {
+		intmax_t val;
+		if (json_tree_node_get_intmax(max_bytes_node, &val) >= 0 &&
+		    val > 0)
+			max_bytes = (unsigned int)val;
+	}
 	if (ctx->mail_user == NULL) {
 		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
 			"Storage unavailable", call_id);
@@ -377,6 +619,12 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
 			error, call_id);
 		return;
+	}
+	{
+		ARRAY_TYPE(const_string) state_ids;
+		(void)json_tree_node_add_string(response_args, "state",
+			jmap_email_state(pool_datastack_create(), ctx->state_dir,
+					 ctx->account_id, &records, &state_ids));
 	}
 	t_array_init(&requested_ids, 16);
 	if (!ids_all) {
@@ -402,7 +650,8 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 		}
 		if (!wanted)
 			continue;
-		email = jmap_email_serialize(rec);
+		email = jmap_email_serialize_filtered(rec, properties,
+			body_properties, fetch_all, max_bytes);
 		if (email != NULL) {
 			(void)jmap_json_copy_node(list, NULL,
 				json_tree_get_root(email));

@@ -165,6 +165,29 @@ jobs:
       - name: Synthetic integration suite
         run: python3 -m pytest -q tests/integration
 
+  conformance:
+    name: conformance (dovecot-2.4, RFC 8620/8621)
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: jmapio/jmap-test-suite
+          ref: 0f2c117dc5f3621bfa50cb0b8b4d4ac87a4154be  # pinned conformance suite
+          path: conformance-suite
+          persist-credentials: false
+      - name: Install build and test dependencies
+        run: |
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes \
+            build-essential cmake curl dovecot-core dovecot-dev \
+            nodejs npm python3
+      - name: RFC 8620/8621 conformance suite
+        run: scripts/check-conformance.sh
+
   security-analysis:
     name: security-analysis
     runs-on: ubuntu-latest

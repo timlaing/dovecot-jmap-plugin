@@ -29,8 +29,12 @@ struct jmap_email_record {
 	const char *subject;
 	const char *from;
 	const char *to;
+	const char *cc;
+	const char *bcc;
 	const char *date;
 	const char *message_id;
+	const char *in_reply_to;
+	const char *references;
 	time_t received_at;
 	uoff_t size;
 	bool has_attachment;
@@ -48,6 +52,12 @@ ARRAY_DEFINE_TYPE(jmap_email_record, struct jmap_email_record);
 const char *jmap_email_id_from_guid(const char *guid);
 const char *jmap_email_blob_id_from_guid(const char *guid);
 struct json_tree *jmap_email_serialize(const struct jmap_email_record *rec);
+struct json_tree *
+jmap_email_serialize_filtered(const struct jmap_email_record *rec,
+			      const struct json_tree_node *properties,
+			      const struct json_tree_node *body_properties,
+			      bool fetch_all_body_values,
+			      unsigned int max_body_value_bytes);
 
 int jmap_email_list(struct mail_user *user, pool_t pool,
 		    ARRAY_TYPE(jmap_email_record) *records_r,

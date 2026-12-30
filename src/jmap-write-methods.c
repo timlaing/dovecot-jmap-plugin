@@ -26,6 +26,45 @@
 
 #define JMAP_MAX_WRITE_OBJECTS 64U
 
+/* Derive the same message GUID used by jmap_email_list() so created IDs match
+   subsequent Email/get and Email/changes results. */
+static const char *jmap_saved_email_guid(struct mail_user *user,
+					 const char *vname, uint32_t uid,
+					 const char *mbox_id, pool_t pool)
+{
+	struct mailbox *box = mailbox_alloc_for_user(user, vname, 0);
+	struct mail_search_args *sargs;
+	struct mail_search_context *sctx;
+	struct mailbox_transaction_context *t;
+	struct mail *mail;
+	const char *guid = NULL;
+
+	if (mailbox_open(box) < 0 ||
+	    mailbox_sync(box, MAILBOX_SYNC_FLAG_FULL_READ) < 0) {
+		mailbox_free(&box);
+		return NULL;
+	}
+	sargs = mail_search_build_init();
+	mail_search_build_add_all(sargs);
+	mail_search_args_init(sargs, box, FALSE, NULL);
+	t = mailbox_transaction_begin(box, 0, __func__);
+	sctx = mailbox_search_init(t, sargs, NULL, 0, NULL);
+	while (mailbox_search_next(sctx, &mail)) {
+		if (mail->uid != uid)
+			continue;
+		(void)mail_get_special(mail, MAIL_FETCH_GUID, &guid);
+		break;
+	}
+	(void)mailbox_search_deinit(&sctx);
+	mailbox_transaction_rollback(&t);
+	mail_search_args_deinit(sargs);
+	mail_search_args_unref(&sargs);
+	mailbox_free(&box);
+	if (guid == NULL || guid[0] == '\0')
+		guid = t_strdup_printf("%s:%u", mbox_id, uid);
+	return p_strdup(pool, guid);
+}
+
 static const char *jmap_arg_str(const struct json_tree_node *args,
 				const char *key)
 {
@@ -567,20 +606,49 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 			}
 			{
 				struct mailbox_status status;
-				const char *id;
+				const char *guid, *id, *blob_id;
 				struct json_tree_node *obj;
 				if (mailbox_get_status(box, STATUS_UIDNEXT,
-						       &status) < 0)
-					status.uidnext = 1;
-				id = p_strdup(pool, jmap_email_id_from_guid(
-					t_strdup_printf("%s:%u",
-						jmap_mailbox_id_from_guid(
-							metadata.guid),
-						status.uidnext - 1)));
+						       &status) < 0 ||
+				    status.uidnext < 2)
+					status.uidnext = 2;
+				guid = jmap_saved_email_guid(ctx->mail_user,
+					vname, status.uidnext - 1,
+					jmap_mailbox_id_from_guid(
+						metadata.guid), pool);
+				id = jmap_email_id_from_guid(guid);
+				blob_id = jmap_email_blob_id_from_guid(guid);
 				obj = json_tree_node_add_object(created, client_id);
 				(void)json_tree_node_add_string(obj, "id", id);
+				(void)json_tree_node_add_string(obj, "blobId",
+								blob_id);
 				(void)json_tree_node_add_string(created_ids,
 					client_id, id);
+				{
+				const struct json_tree_node *kw_node =
+					jmap_json_member(child, "keywords");
+				if (kw_node != NULL &&
+				    json_tree_node_is_object(kw_node)) {
+					ARRAY_TYPE(const_string) keywords;
+					const struct json_tree_node *kw;
+					const char *const *arr;
+
+					t_array_init(&keywords, 8);
+					for (kw = json_tree_node_get_child(kw_node);
+					     kw != NULL;
+					     kw = json_tree_node_get_next(kw)) {
+						if (json_tree_node_is_true(kw)) {
+							const char *name =
+								json_tree_node_get_name(kw);
+							array_append(&keywords, &name, 1);
+						}
+					}
+					arr = array_count(&keywords) == 0 ? NULL :
+						array_front(&keywords);
+					(void)jmap_apply_email_flags(ctx->mail_user,
+						pool, vname, status.uidnext - 1, arr);
+				}
+				}
 			}
 			mailbox_free(&box);
 			i_free(uploaded);
