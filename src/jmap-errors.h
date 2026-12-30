@@ -28,7 +28,10 @@ enum jmap_error_kind {
 	JMAP_ERROR_NOT_IMPLEMENTED,
 	JMAP_ERROR_DISABLED,
 	JMAP_ERROR_TIMEOUT,
-	JMAP_ERROR_AUTH_OUTAGE
+	JMAP_ERROR_AUTH_OUTAGE,
+	JMAP_ERROR_INVALID_RESULT_REFERENCE,
+	JMAP_ERROR_INVALID_ARGUMENTS,
+	JMAP_ERROR_ACCOUNT_NOT_FOUND
 };
 
 const char *jmap_error_type(enum jmap_error_kind kind);
@@ -55,5 +58,9 @@ void jmap_add_object_error(struct json_tree_node *container, const char *key,
 void jmap_set_method_error(struct json_tree_node *response_args,
 			   enum jmap_error_kind kind, const char *detail,
 			   const char *call_id);
+
+/* Explicit per-call error signal for the dispatch loop. */
+void jmap_method_error_reset(void);
+bool jmap_method_error_occurred(void);
 
 #endif

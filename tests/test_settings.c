@@ -58,7 +58,8 @@ static int test_defaults(void)
 	    s->jmap_port != 8080 || s->jmap_unix_socket == NULL ||
 	    s->jmap_unix_socket[0] != '\0' || s->jmap_unix_socket_group == NULL ||
 	    strcmp(s->jmap_unix_socket_group, "dovecot") != 0 ||
-	    !s->jmap_audit_log || strcmp(s->jmap_cors_origins, "") != 0) {
+	    !s->jmap_audit_log || strcmp(s->jmap_cors_origins, "") != 0 ||
+	    s->jmap_public_url == NULL || s->jmap_public_url[0] != '\0') {
 		fprintf(stderr, "unexpected default settings\n");
 		return 1;
 	}
@@ -269,6 +270,13 @@ int main(void)
 		const char *value;
 		bool valid;
 	} cases[] = {
+		{ "jmap_public_url", "", TRUE },
+		{ "jmap_public_url", "https://jmap.example.invalid", TRUE },
+		{ "jmap_public_url", "http://127.0.0.1:18093", TRUE },
+		{ "jmap_public_url", "https://[::1]:8443", TRUE },
+		{ "jmap_public_url", "jmap.example.invalid", FALSE },
+		{ "jmap_public_url", "https://jmap.example.invalid/path", FALSE },
+		{ "jmap_public_url", "https://", FALSE },
 		{ "jmap_cors_origins", "", TRUE },
 		{ "jmap_cors_origins", "https://client.example.invalid", TRUE },
 		{ "jmap_cors_origins", "https://client.example.invalid, "

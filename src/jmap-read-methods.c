@@ -67,35 +67,6 @@ static int jmap_arg_int(const struct json_tree_node *args,
 	return (int)val;
 }
 
-const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
-				      const char *account_id,
-				      const ARRAY_TYPE(jmap_mailbox_record) *records,
-				      ARRAY_TYPE(const_string) *ids_r)
-{
-	const struct jmap_mailbox_record *rec;
-	ARRAY_TYPE(const_string) entries;
-	unsigned int i, count = array_count(records);
-	const char *state;
-
-	t_array_init(&entries, count);
-	p_array_init(ids_r, pool, count);
-	for (i = 0; i < count; i++) {
-		const char *entry, *id;
-		rec = array_idx(records, i);
-		entry = t_strdup_printf("%s:%s", rec->id, rec->state);
-		id = rec->id;
-		array_append(&entries, &entry, 1);
-		array_append(ids_r, &id, 1);
-	}
-	state = jmap_state_compute(pool, "mb",
-		array_count(&entries) == 0 ? NULL : array_front(&entries),
-		count);
-	jmap_state_journal_put(state_dir, account_id, state,
-		array_count(ids_r) == 0 ? NULL : array_front(ids_r),
-		array_count(ids_r));
-	return state;
-}
-
 static const char *jmap_email_state(pool_t pool, const char *state_dir,
 				    const char *account_id,
 				    const ARRAY_TYPE(jmap_email_record) *records,
@@ -169,7 +140,7 @@ static void jmap_add_pagination(struct json_tree_node *args,
 	int position = jmap_arg_int(query_args, "position", 0);
 	unsigned int limit = jmap_arg_uint(query_args, "limit", 64);
 	const char *anchor = jmap_arg_str(query_args, "anchor");
-	struct json_tree_node *result = json_tree_node_add_array(args, "resultIds");
+	struct json_tree_node *result = json_tree_node_add_array(args, "ids");
 	unsigned int start, end, i;
 
 	if (limit > JMAP_MAX_QUERY_LIMIT)

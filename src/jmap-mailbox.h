@@ -44,6 +44,11 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 		      ARRAY_TYPE(jmap_mailbox_record) *records_r,
 		      const char **error_r);
 
+const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
+	const char *account_id,
+	const ARRAY_TYPE(jmap_mailbox_record) *records,
+	ARRAY_TYPE(const_string) *ids_r);
+
 void jmap_mailbox_get_handler(const struct jmap_dispatch_ctx *ctx,
 			      const struct json_tree_node *args,
 			      struct json_tree_node *response_args,

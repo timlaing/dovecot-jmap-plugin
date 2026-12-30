@@ -431,8 +431,8 @@ void jmap_submission_get_handler(const struct jmap_dispatch_ctx *ctx,
 
 	if (jmap_submission_load(pool_datastack_create(), ctx->state_dir,
 				 ctx->account_id, &records) < 0) {
-		(void)json_tree_node_add_string(response_args, "type",
-			"urn:ietf:params:jmap:error:serverError");
+		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+			"Storage unavailable", call_id);
 		return;
 	}
 	(void)json_tree_node_add_string(response_args, "state",
@@ -526,13 +526,13 @@ void jmap_submission_query_handler(const struct jmap_dispatch_ctx *ctx,
 
 	if (jmap_submission_load(pool_datastack_create(), ctx->state_dir,
 				 ctx->account_id, &records) < 0) {
-		(void)json_tree_node_add_string(response_args, "type",
-			"urn:ietf:params:jmap:error:serverError");
+		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+			"Storage unavailable", call_id);
 		return;
 	}
 	(void)json_tree_node_add_string(response_args, "state",
 		jmap_submission_state(pool_datastack_create(), &records, &ids));
-	result = json_tree_node_add_array(response_args, "resultIds");
+	result = json_tree_node_add_array(response_args, "ids");
 	for (i = 0; i < array_count(&records); i++) {
 		const struct jmap_submission_record *rec =
 			array_idx(&records, i);

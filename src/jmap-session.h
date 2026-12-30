@@ -21,6 +21,7 @@ const char *jmap_session_state(const struct jmap_settings *settings,
 const char *const *jmap_server_capabilities(const struct jmap_settings *settings);
 
 struct json_tree *jmap_session_build(const struct jmap_settings *settings,
-				     const char *username);
+				     const char *username,
+				     const char *origin);
 
 #endif

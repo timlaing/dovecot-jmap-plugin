@@ -19,7 +19,8 @@ static bool jmap_filter_valid_field(const char *field, bool mailbox)
 {
 	static const char *const email_fields[] = {
 		"from", "to", "subject", "body", "size", "receivedAt",
-		"hasAttachment", "mailboxIds", "keywords", NULL
+		"hasAttachment", "mailboxIds", "keywords",
+		"inMailbox", "inMailboxOtherThan", NULL
 	};
 	static const char *const mailbox_fields[] = {
 		"name", "role", "parentId", "isSubscribed", "totalEmails",
@@ -47,6 +48,8 @@ static enum jmap_compare_op jmap_filter_parse_op(const char *op)
 	if (strcmp(op, "notContains") == 0) return JMAP_CMP_NOT_CONTAINS;
 	return JMAP_CMP_EQ;
 }
+
+ARRAY_DEFINE_TYPE(jmap_filter_node_ptr, struct jmap_filter_node *);
 
 bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 		       struct jmap_filter_node **root_r,
@@ -117,26 +120,114 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 		ctx->error = "too many filter conditions";
 		return FALSE;
 	}
-	field = jmap_json_str(jmap_json_member(filter, "field"));
-	op = jmap_json_str(jmap_json_member(filter, "operator"));
-	str = jmap_json_str(jmap_json_member(filter, "value"));
-	if (field == NULL || op == NULL ||
-	    (!jmap_filter_valid_field(field, FALSE) &&
-	     !jmap_filter_valid_field(field, TRUE)) ||
-	    str == NULL || strlen(str) > JMAP_FILTER_MAX_STRING ||
-	    strpbrk(str, "\r\n") != NULL) {
-		ctx->error = "invalid FilterCondition";
-		return FALSE;
+	{
+		/* Parse all constraints in the object as a conjunction:
+		   explicit field/operator/value, inMailbox (Id),
+		   inMailboxOtherThan (Id[]) and RFC 8621 shorthand fields. */
+		ARRAY_TYPE(jmap_filter_node_ptr) nodes;
+		struct jmap_filter_node *const *np;
+		struct jmap_filter_node *root;
+		unsigned int count, i;
+
+		t_array_init(&nodes, 4);
+		for (child = json_tree_node_get_child(filter); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			const char *key = json_tree_node_get_name(child);
+			const char *val;
+			struct jmap_filter_node *cond;
+
+			if (strcmp(key, "field") == 0 ||
+			    strcmp(key, "operator") == 0 ||
+			    strcmp(key, "value") == 0)
+				continue;
+			cond = p_new(pool, struct jmap_filter_node, 1);
+			cond->kind = JMAP_FILTER_CONDITION;
+			cond->op = JMAP_CMP_EQ;
+			p_array_init(&cond->values, pool, 2);
+			if (strcmp(key, "inMailboxOtherThan") == 0 &&
+			    json_tree_node_is_array(child)) {
+				struct json_tree_node *item;
+				cond->field = p_strdup(pool, key);
+				for (item = json_tree_node_get_child(child);
+				     item != NULL;
+				     item = json_tree_node_get_next(item)) {
+					val = jmap_json_str(item);
+					if (val == NULL ||
+					    strlen(val) > JMAP_FILTER_MAX_STRING ||
+					    strpbrk(val, "\r\n") != NULL) {
+						ctx->error =
+							"invalid FilterCondition";
+						return FALSE;
+					}
+					val = p_strdup(pool, val);
+					array_append(&cond->values,
+						     &val, 1);
+				}
+			} else if (strcmp(key, "inMailbox") == 0 ||
+				   jmap_filter_valid_field(key, FALSE) ||
+				   jmap_filter_valid_field(key, TRUE)) {
+				val = jmap_json_str(child);
+				if (val == NULL ||
+				    strlen(val) > JMAP_FILTER_MAX_STRING ||
+				    strpbrk(val, "\r\n") != NULL) {
+					ctx->error = "invalid FilterCondition";
+					return FALSE;
+				}
+				cond->field = p_strdup(pool, key);
+				cond->value = p_strdup(pool, val);
+				cond->bool_value = (strcmp(val, "true") == 0);
+				if (strcmp(key, "inMailboxOtherThan") == 0)
+					array_append(&cond->values,
+						     &cond->value, 1);
+			} else {
+				ctx->error = "invalid FilterCondition";
+				return FALSE;
+			}
+			array_append(&nodes, &cond, 1);
+		}
+		if (jmap_json_member(filter, "field") != NULL) {
+			field = jmap_json_str(jmap_json_member(filter,
+				"field"));
+			op = jmap_json_str(jmap_json_member(filter,
+				"operator"));
+			str = jmap_json_str(jmap_json_member(filter, "value"));
+			if (field == NULL || op == NULL ||
+			    (!jmap_filter_valid_field(field, FALSE) &&
+			     !jmap_filter_valid_field(field, TRUE)) ||
+			    str == NULL ||
+			    strlen(str) > JMAP_FILTER_MAX_STRING ||
+			    strpbrk(str, "\r\n") != NULL) {
+				ctx->error = "invalid FilterCondition";
+				return FALSE;
+			}
+			node = p_new(pool, struct jmap_filter_node, 1);
+			node->kind = JMAP_FILTER_CONDITION;
+			node->op = jmap_filter_parse_op(op);
+			node->field = p_strdup(pool, field);
+			node->value = p_strdup(pool, str);
+			node->bool_value = (strcmp(str, "true") == 0);
+			p_array_init(&node->values, pool, 2);
+			if (strcmp(field, "inMailboxOtherThan") == 0)
+				array_append(&node->values, &node->value, 1);
+			array_append(&nodes, &node, 1);
+		}
+		np = array_get(&nodes, &count);
+		if (count == 0) {
+			ctx->error = "invalid FilterCondition";
+			return FALSE;
+		}
+		root = np[0];
+		for (i = 1; i < count; i++) {
+			node = p_new(pool, struct jmap_filter_node, 1);
+			node->kind = JMAP_FILTER_AND;
+			node->left = root;
+			node->right = np[i];
+			root = node;
+		}
+		--ctx->depth;
+		*root_r = root;
+		return TRUE;
 	}
-	node = p_new(pool, struct jmap_filter_node, 1);
-	node->kind = JMAP_FILTER_CONDITION;
-	node->op = jmap_filter_parse_op(op);
-	node->field = p_strdup(pool, field);
-	node->value = p_strdup(pool, str);
-	node->bool_value = (strcmp(str, "true") == 0);
-	--ctx->depth;
-	*root_r = node;
-	return TRUE;
 }
 
 static int jmap_filter_num_cmp(enum jmap_compare_op op,
@@ -185,6 +276,42 @@ static bool jmap_filter_eval_cond(const struct jmap_filter_node *node,
 	enum jmap_compare_op op = node->op;
 
 	if (email != NULL) {
+		if (strcmp(field, "inMailbox") == 0 ||
+		    strcmp(field, "inMailboxOtherThan") == 0) {
+			const char *const *ids;
+			unsigned int i, count = array_count(&email->mailbox_ids);
+			bool matches = FALSE;
+
+			ids = array_get(&email->mailbox_ids, &count);
+			if (strcmp(field, "inMailbox") == 0) {
+				for (i = 0; i < count; i++) {
+					if (strcmp(ids[i], node->value) == 0) {
+						matches = TRUE;
+						break;
+					}
+				}
+			} else {
+				/* At least one mailbox outside the exclusion set. */
+				for (i = 0; i < count && !matches; i++) {
+					const char *const *excluded;
+					unsigned int j, ecount =
+						array_count(&node->values);
+					bool in_set = FALSE;
+
+					excluded = array_get(&node->values,
+							     &ecount);
+					for (j = 0; j < ecount; j++) {
+						if (strcmp(ids[i],
+							   excluded[j]) == 0) {
+							in_set = TRUE;
+							break;
+						}
+					}
+					matches = !in_set;
+				}
+			}
+			return op == JMAP_CMP_NE ? !matches : matches;
+		}
 		if (strcmp(field, "from") == 0)
 			return jmap_filter_str_cmp(op, email->from, node->value);
 		if (strcmp(field, "to") == 0)

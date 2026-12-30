@@ -44,7 +44,7 @@ def _email_ids(env, subject):
         ],
     )
     assert status == 200
-    return body["methodResponses"][0][1]["resultIds"]
+    return body["methodResponses"][0][1]["ids"]
 
 
 def test_z_mailbox_get_ids_not_found_and_references(env):
@@ -52,35 +52,42 @@ def test_z_mailbox_get_ids_not_found_and_references(env):
         ALL_CAPS,
         [
             ["Mailbox/get", {"ids": "not-an-array"}, "a"],
-            ["Mailbox/get", {"ids": [123, {}, None, "mb_missing_identifier"]}, "b"],
+            ["Mailbox/get", {"ids": ["mb_missing_identifier", "mb_other_missing"]}, "b"],
             ["Mailbox/get", {"ids": []}, "c"],
+            ["Mailbox/get", {"ids": [123, {}, None]}, "d"],
         ],
     )
     assert status == 200
     responses = body["methodResponses"]
-    assert len(responses) == 3
-    assert "invalidRequest" in responses[0][1]["type"]
+    assert len(responses) == 4
+    assert responses[0][0] == "error"
+    assert "invalidArguments" in responses[0][1]["type"]
     assert responses[0][2] == "a"
     assert "mb_missing_identifier" in responses[1][1]["notFound"]
+    assert "mb_other_missing" in responses[1][1]["notFound"]
     assert isinstance(responses[1][1]["list"], list)
-    assert len(responses[2][1]["list"]) >= 1
+    # RFC 8621: an empty ids array selects no objects.
+    assert responses[2][1]["list"] == []
     assert responses[2][1]["notFound"] == []
+    assert responses[3][0] == "error"
+    assert "invalidArguments" in responses[3][1]["type"]
 
     status, body = env.post(
         ALL_CAPS,
         [
             ["Mailbox/query", {}, "q"],
-            ["Mailbox/get", {"ids": "#q/1/resultIds"}, "g"],
-            ["Mailbox/get", {"ids": "#q/1/resultIds/0"}, "badref"],
+            ["Mailbox/get", {"ids": "#q/1/ids"}, "g"],
+            ["Mailbox/get", {"ids": "#q/1/ids/0"}, "badref"],
             ["Mailbox/changes", {"sinceState": "#q/1/state"}, "ch"],
         ],
     )
     assert status == 200
     q, g, badref, ch = body["methodResponses"]
     assert q[0] == "Mailbox/query"
-    assert sorted(m["id"] for m in g[1]["list"]) == sorted(q[1]["resultIds"])
+    assert sorted(m["id"] for m in g[1]["list"]) == sorted(q[1]["ids"])
     assert g[1]["notFound"] == []
-    assert "invalidRequest" in badref[1]["type"]
+    assert badref[0] == "error"
+    assert "invalidArguments" in badref[1]["type"] or "invalidResultReference" in badref[1]["type"]
     assert ch[1]["oldState"] == q[1]["state"]
     assert ch[1]["hasMoreChanges"] is False
     assert ch[1]["created"] == []
@@ -93,7 +100,7 @@ def test_z_email_and_thread_get_shapes(env):
             [
                 "Email/get",
                 {
-                    "ids": ["em_missing", 9],
+                    "ids": ["em_missing", "em_missing_too"],
                     "properties": ["id", "subject"],
                     "bodyProperties": ["value"],
                     "fetchAllBodyValues": True,
@@ -101,26 +108,30 @@ def test_z_email_and_thread_get_shapes(env):
                 },
                 "e",
             ],
-            ["Thread/get", {"ids": ["th_missing", 7, None]}, "t"],
+            ["Email/get", {}, "real"],
+            ["Thread/get", {"ids": ["th_missing", "th_missing_too"]}, "t"],
             ["Thread/changes", {}, "tc1"],
             ["Thread/changes", {"sinceState": "th:deadbeefdeadbeef", "maxChanges": 1}, "tc2"],
             ["Thread/changes", {"sinceState": 42}, "tc3"],
         ],
     )
     assert status == 200
-    e, t, tc1, tc2, tc3 = body["methodResponses"]
+    e, real, t, tc1, tc2, tc3 = body["methodResponses"]
     assert e[0] == "Email/get"
     assert isinstance(e[1]["list"], list)
     assert isinstance(e[1]["notFound"], list)
-    if e[1]["list"]:
-        email = e[1]["list"][0]
-        for key in ("id", "blobId", "threadId", "size", "receivedAt", "headers"):
-            assert key in email
-        assert "bodyStructure" in email
-        assert "bodyValues" in email
-        assert "keywords" in email
-        assert "mailboxIds" in email
-        assert "hasAttachment" in email
+    assert len(e[1]["list"]) == 0
+    assert set(e[1]["notFound"]) == {"em_missing", "em_missing_too"}
+    assert real[0] == "Email/get"
+    assert len(real[1]["list"]) >= 1
+    email = real[1]["list"][0]
+    for key in ("id", "blobId", "threadId", "size", "receivedAt", "headers"):
+        assert key in email
+    assert "bodyStructure" in email
+    assert "bodyValues" in email
+    assert "keywords" in email
+    assert "mailboxIds" in email
+    assert "hasAttachment" in email
     assert t[0] == "Thread/get"
     assert isinstance(t[1]["list"], list)
     assert isinstance(t[1]["notFound"], list)
@@ -267,7 +278,7 @@ def test_z_mailbox_query_all_filter_fields_and_operators(env):
     assert len(responses) == len(filters)
     for resp in responses:
         assert "state" in resp[1], resp
-        assert "resultIds" in resp[1], resp
+        assert "ids" in resp[1], resp
     assert responses[0][1]["total"] >= 1
     assert responses[9][1]["total"] >= 1
     assert responses[25][1]["total"] == 0
@@ -276,7 +287,7 @@ def test_z_mailbox_query_all_filter_fields_and_operators(env):
 def test_z_mailbox_query_pagination_and_anchor(env):
     status, body = env.post(ALL_CAPS, [["Mailbox/query", {"limit": 1}, "first"]])
     assert status == 200
-    first_id = body["methodResponses"][0][1]["resultIds"][0]
+    first_id = body["methodResponses"][0][1]["ids"][0]
 
     status, body = env.post(
         ALL_CAPS,
@@ -301,19 +312,19 @@ def test_z_mailbox_query_pagination_and_anchor(env):
     p0, p1, pneg, pnegbig, pout, poutneg, ptype, pfound, pmiss, psort = body["methodResponses"]
     # Numeric arguments lose their integer content type in dispatch, so the
     # default position (0) and limit (64) apply; anchors still take effect.
-    expected = p0[1]["resultIds"]
+    expected = p0[1]["ids"]
     assert 1 <= len(expected) <= 64
     assert expected[0] == first_id
-    assert p1[1]["resultIds"] == expected
-    assert pneg[1]["resultIds"] == expected
-    assert pnegbig[1]["resultIds"] == expected
+    assert p1[1]["ids"] == expected
+    assert pneg[1]["ids"] == expected
+    assert pnegbig[1]["ids"] == expected
     assert pnegbig[1]["total"] == p0[1]["total"]
-    assert pout[1]["resultIds"] == expected
+    assert pout[1]["ids"] == expected
     assert poutneg[1]["total"] == p0[1]["total"]
     assert ptype[1]["total"] == p0[1]["total"]
-    assert pfound[1]["resultIds"] == expected
-    assert pmiss[1]["resultIds"] == expected[-1:]
-    assert psort[1]["resultIds"] == expected
+    assert pfound[1]["ids"] == expected
+    assert pmiss[1]["ids"] == expected[-1:]
+    assert psort[1]["ids"] == expected
 
 
 def test_z_mailbox_query_changes_branches(env):
@@ -605,10 +616,10 @@ def test_z_email_query_all_filter_fields_and_operators(env):
     assert len(responses) == len(filters)
     for resp in responses:
         assert "state" in resp[1], resp
-        assert "resultIds" in resp[1], resp
+        assert "ids" in resp[1], resp
     assert responses[5][1]["total"] >= 1
     assert responses[24][1]["total"] >= 1
-    assert email_id in responses[24][1]["resultIds"]
+    assert email_id in responses[24][1]["ids"]
     assert responses[27][1]["total"] >= 1
 
     status, body = env.post(ALL_CAPS, [["Email/set", {"destroy": [email_id]}, "d"]])
@@ -619,7 +630,7 @@ def test_z_email_query_all_filter_fields_and_operators(env):
 def test_z_email_query_pagination_and_anchor(env):
     status, body = env.post(ALL_CAPS, [["Email/query", {"limit": 1}, "first"]])
     assert status == 200
-    first_id = body["methodResponses"][0][1]["resultIds"][0]
+    first_id = body["methodResponses"][0][1]["ids"][0]
 
     status, body = env.post(
         ALL_CAPS,
@@ -636,17 +647,17 @@ def test_z_email_query_pagination_and_anchor(env):
     )
     assert status == 200
     p0, pneg, pnegbig, pout, poutneg, pfound, pmiss, psort = body["methodResponses"]
-    expected = p0[1]["resultIds"]
+    expected = p0[1]["ids"]
     assert 1 <= len(expected) <= 64
     assert expected[0] == first_id
-    assert pneg[1]["resultIds"] == expected
-    assert pnegbig[1]["resultIds"] == expected
+    assert pneg[1]["ids"] == expected
+    assert pnegbig[1]["ids"] == expected
     assert pnegbig[1]["total"] == p0[1]["total"]
-    assert pout[1]["resultIds"] == expected
+    assert pout[1]["ids"] == expected
     assert poutneg[1]["total"] == p0[1]["total"]
-    assert pfound[1]["resultIds"] == expected
-    assert pmiss[1]["resultIds"] == expected[-1:]
-    assert psort[1]["resultIds"] == expected
+    assert pfound[1]["ids"] == expected
+    assert pmiss[1]["ids"] == expected[-1:]
+    assert psort[1]["ids"] == expected
 
 
 def test_z_search_snippet_get_filters(env):
@@ -850,7 +861,7 @@ def test_z_email_attachments_keywords_and_multipart(env):
     assert status == 200
     att, kw, get = body["methodResponses"]
     assert att[1]["total"] >= 1
-    assert real_id in kw[1]["resultIds"]
+    assert real_id in kw[1]["ids"]
     assert len(get[1]["list"]) >= 1
 
     status, body = env.post(
@@ -862,7 +873,7 @@ def test_z_email_attachments_keywords_and_multipart(env):
 
     # Upload a bounded payload and import it as a raw email to exercise blob import.
     status, _, text = http_request(18090, "/jmap/session", "alice", "alice-pass")
-    account_id = json.loads(text)["primaryAccounts"][CORE]
+    account_id = json.loads(text)["primaryAccounts"][MAIL]
     payload = (
         "From: synthetic@example.invalid\r\n"
         "To: alice@example.invalid\r\n"
@@ -923,16 +934,16 @@ def test_z_result_references_and_multicall(env):
         [
             ["Mailbox/query", {}, "m"],
             ["Email/query", {}, "e"],
-            ["Core/echo", {"mbState": "#m/1/state", "firstEmail": "#e/1/resultIds/0"}, "echo"],
-            ["Mailbox/get", {"ids": "#m/1/resultIds"}, "mg"],
-            ["Email/get", {"ids": "#e/1/resultIds"}, "eg"],
+            ["Core/echo", {"mbState": "#m/1/state", "firstEmail": "#e/1/ids/0"}, "echo"],
+            ["Mailbox/get", {"ids": "#m/1/ids"}, "mg"],
+            ["Email/get", {"ids": "#e/1/ids"}, "eg"],
         ],
     )
     assert status == 200
     m, e, echo, mg, eg = body["methodResponses"]
     assert echo[1]["mbState"] == m[1]["state"]
-    assert sorted(item["id"] for item in mg[1]["list"]) == sorted(m[1]["resultIds"])
-    assert e[1]["resultIds"][0] in [item["id"] for item in eg[1]["list"]]
+    assert sorted(item["id"] for item in mg[1]["list"]) == sorted(m[1]["ids"])
+    assert e[1]["ids"][0] in [item["id"] for item in eg[1]["list"]]
 
     status, body = env.post(
         ALL_CAPS,
@@ -940,15 +951,15 @@ def test_z_result_references_and_multicall(env):
             ["Mailbox/get", {}, "known"],
             ["Core/echo", {"x": "#missing/1/list"}, "bad1"],
             ["Core/echo", {"x": "#known/nopath"}, "bad2"],
-            ["Core/echo", {"x": "#known/1/resultIds/0"}, "bad3"],
+            ["Core/echo", {"x": "#known/1/ids/0"}, "bad3"],
             ["Mailbox/set", {"ifInState": "mb:deadbeef", "destroy": []}, "mismatch"],
         ],
     )
     assert status == 200
     bad1, bad2, bad3, mismatch = body["methodResponses"][1:]
-    assert "invalidRequest" in bad1[1]["type"]
-    assert "invalidRequest" in bad2[1]["type"]
-    assert "invalidRequest" in bad3[1]["type"]
+    assert "invalidResultReference" in bad1[1]["type"]
+    assert "invalidResultReference" in bad2[1]["type"]
+    assert "invalidResultReference" in bad3[1]["type"]
     assert "stateMismatch" in mismatch[1]["type"]
 
 

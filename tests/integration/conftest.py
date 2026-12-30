@@ -65,10 +65,11 @@ jmap_enabled = {enabled}
 jmap_auth_socket = {root}/run/auth-client
 jmap_listen = 127.0.0.1
 jmap_port = {port}
-jmap_max_request_size = 4096
+jmap_max_request_size = {max_request_size}
 jmap_max_concurrent_requests = 64
 jmap_submission_sink = 127.0.0.1:2525
 {cors}
+{public_url}
 """
 
 
@@ -190,6 +191,8 @@ class JmapEnv:
         self.worker = None
         self.disabled_worker = None
         self.cors_disabled_worker = None
+        self.public_url_worker = None
+        self.large_upload_worker = None
         self.conf = os.path.join(self.root, "dovecot.conf")
         self.disabled_conf = os.path.join(self.root, "dovecot-disabled.conf")
         self.cors_disabled_conf = os.path.join(self.root, "dovecot-cors-disabled.conf")
@@ -197,12 +200,63 @@ class JmapEnv:
             "jmap_cors_origins = https://client.example.invalid, "
             "https://app.example.invalid:8443, https://[::1]:8443"
         )
+        self.public_url_conf = os.path.join(self.root, "dovecot-public-url.conf")
+        self.large_upload_conf = os.path.join(self.root, "dovecot-large-upload.conf")
         with open(self.conf, "w") as out:
-            out.write(DOVECOT_CONF.format(root=self.root, enabled="yes", port=18090, cors=cors))
+            out.write(
+                DOVECOT_CONF.format(
+                    root=self.root,
+                    enabled="yes",
+                    port=18090,
+                    cors=cors,
+                    public_url="",
+                    max_request_size=16384,
+                )
+            )
         with open(self.disabled_conf, "w") as out:
-            out.write(DOVECOT_CONF.format(root=self.root, enabled="no", port=18091, cors=cors))
+            out.write(
+                DOVECOT_CONF.format(
+                    root=self.root,
+                    enabled="no",
+                    port=18091,
+                    cors=cors,
+                    public_url="",
+                    max_request_size=16384,
+                )
+            )
         with open(self.cors_disabled_conf, "w") as out:
-            out.write(DOVECOT_CONF.format(root=self.root, enabled="no", port=18092, cors=""))
+            out.write(
+                DOVECOT_CONF.format(
+                    root=self.root,
+                    enabled="no",
+                    port=18092,
+                    cors="",
+                    public_url="",
+                    max_request_size=16384,
+                )
+            )
+        with open(self.public_url_conf, "w") as out:
+            out.write(
+                DOVECOT_CONF.format(
+                    root=self.root,
+                    enabled="yes",
+                    port=18093,
+                    cors="",
+                    max_request_size=16384,
+                    public_url="jmap_public_url = http://127.0.0.1:18093",
+                )
+            )
+        with open(self.large_upload_conf, "w") as out:
+            out.write(
+                DOVECOT_CONF.format(
+                    root=self.root,
+                    enabled="yes",
+                    port=18094,
+                    cors="",
+                    max_request_size=131072,
+                    public_url="",
+                )
+            )
         self._start()
 
     def _start(self):
@@ -243,6 +297,25 @@ class JmapEnv:
             stderr=subprocess.DEVNULL,
         )
         assert wait_port(18092), "CORS-disabled JMAP worker did not start"
+        self.public_url_worker = subprocess.Popen(
+            [os.path.join(BUILD_DIR, "dovecot-jmap-http"), "-c", self.public_url_conf],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        assert wait_port(18093), "public-url JMAP worker did not start"
+        self.large_upload_worker = subprocess.Popen(
+            [os.path.join(BUILD_DIR, "dovecot-jmap-http"), "-c", self.large_upload_conf],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        assert wait_port(18094), "large-upload JMAP worker did not start"
+        self.account_ids = {}
+        for user, password in (("alice", "alice-pass"), ("bob", "bob-pass")):
+            status, _, text = http_request(18090, "/jmap/session", user, password)
+            assert status == 200, f"session failed for {user}: {status}"
+            self.account_ids[user] = json.loads(text)["primaryAccounts"][
+                "urn:ietf:params:jmap:mail"
+            ]
 
     def close(self):
         if (
@@ -255,7 +328,14 @@ class JmapEnv:
                 print(f"JMAP worker exited with {self.worker.returncode}", file=sys.stderr)
                 with open(log_path, encoding="utf-8", errors="replace") as log:
                     print(log.read()[-4000:], file=sys.stderr)
-        for proc in (self.cors_disabled_worker, self.disabled_worker, self.worker, self.sink):
+        for proc in (
+            self.large_upload_worker,
+            self.public_url_worker,
+            self.cors_disabled_worker,
+            self.disabled_worker,
+            self.worker,
+            self.sink,
+        ):
             stop_proc(proc)
         if self.dovecot is not None and self.dovecot.poll() is None:
             subprocess.run(
@@ -268,6 +348,19 @@ class JmapEnv:
         shutil.rmtree(self.root, ignore_errors=True)
 
     def post(self, caps, calls, user="alice", password="alice-pass", port=18090, created_ids=None):
+        # RFC 8620 requires an explicit accountId on every non-echo method.
+        account_id = self.account_ids.get(user)
+        if account_id is not None:
+            calls = [
+                [
+                    name,
+                    args
+                    if name == "Core/echo" or "accountId" in args
+                    else {"accountId": account_id, **args},
+                    call_id,
+                ]
+                for name, args, call_id in calls
+            ]
         envelope = {"using": caps, "methodCalls": calls}
         if created_ids is not None:
             envelope["createdIds"] = created_ids

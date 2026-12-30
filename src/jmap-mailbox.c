@@ -12,9 +12,11 @@
 #include "sha2.h"
 #include "str.h"
 #include "jmap-dispatch.h"
+#include "jmap-errors.h"
 #include "jmap-json.h"
 #include "jmap-mailbox.h"
 #include "jmap-request.h"
+#include "jmap-state.h"
 
 #include <string.h>
 
@@ -59,8 +61,12 @@ struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec)
 	(void)json_tree_node_add_string(root, "name", rec->name);
 	if (rec->parent_id != NULL)
 		(void)json_tree_node_add_string(root, "parentId", rec->parent_id);
+	else
+		(void)json_tree_node_add_null(root, "parentId");
 	if (rec->role != NULL)
 		(void)json_tree_node_add_string(root, "role", rec->role);
+	else
+		(void)json_tree_node_add_null(root, "role");
 	(void)json_tree_node_add_number_int(root, "unreadEmails",
 					    rec->unread_emails);
 	(void)json_tree_node_add_number_int(root, "totalEmails",
@@ -209,23 +215,33 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 	return 0;
 }
 
-static const char *jmap_mailbox_data_state(
-	const ARRAY_TYPE(jmap_mailbox_record) *records)
+const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
+			       const char *account_id,
+			       const ARRAY_TYPE(jmap_mailbox_record) *records,
+			       ARRAY_TYPE(const_string) *ids_r)
 {
 	const struct jmap_mailbox_record *rec;
-	string_t *input = t_str_new(256);
-	unsigned char digest[SHA256_RESULTLEN];
-	unsigned int i;
+	ARRAY_TYPE(const_string) entries;
+	unsigned int i, count = array_count(records);
+	const char *state;
 
-	for (i = 0; i < array_count(records); i++) {
+	t_array_init(&entries, count);
+	p_array_init(ids_r, pool, count);
+	for (i = 0; i < count; i++) {
+		const char *entry, *id;
 		rec = array_idx(records, i);
-		str_append(input, rec->id);
-		str_append_c(input, ':');
-		str_append(input, rec->state);
-		str_append_c(input, '\n');
+		entry = t_strdup_printf("%s:%s", rec->id, rec->state);
+		id = rec->id;
+		array_append(&entries, &entry, 1);
+		array_append(ids_r, &id, 1);
 	}
-	sha256_get_digest(str_data(input), str_len(input), digest);
-	return binary_to_hex(digest, sizeof(digest));
+	state = jmap_state_compute(pool, "mb",
+		array_count(&entries) == 0 ? NULL : array_front(&entries),
+		count);
+	jmap_state_journal_put(state_dir, account_id, state,
+		array_count(ids_r) == 0 ? NULL : array_front(ids_r),
+		array_count(ids_r));
+	return state;
 }
 
 void jmap_mailbox_get_handler(const struct jmap_dispatch_ctx *ctx,
@@ -242,42 +258,53 @@ void jmap_mailbox_get_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct jmap_mailbox_record *rec;
 	const char *error = NULL, *id;
 	struct json_tree_node *list, *not_found;
+	bool ids_all;
 	unsigned int i, j;
 
 	if (ctx->mail_user == NULL) {
-		(void)json_tree_node_add_string(response_args, "type",
-			"urn:ietf:params:jmap:error:serverError");
+		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+			"Storage unavailable", call_id);
 		return;
 	}
 	if (jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
 			       &records, &error) < 0) {
-		(void)json_tree_node_add_string(response_args, "type",
-			"urn:ietf:params:jmap:error:serverError");
-		(void)json_tree_node_add_string(response_args, "detail", error);
+		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+			error, call_id);
 		return;
 	}
-	(void)json_tree_node_add_string(response_args, "state",
-		jmap_mailbox_data_state(&records));
+	{
+		ARRAY_TYPE(const_string) ids;
+		(void)json_tree_node_add_string(response_args, "state",
+			jmap_mailbox_state(pool_datastack_create(), ctx->state_dir,
+					   ctx->account_id, &records, &ids));
+	}
 	list = json_tree_node_add_array(response_args, "list");
 	not_found = json_tree_node_add_array(response_args, "notFound");
 	t_array_init(&requested_ids, 16);
 	ids_node = jmap_json_member(args, "ids");
-	if (ids_node != NULL) {
+	ids_all = ids_node == NULL || json_tree_node_is_null(ids_node);
+	if (!ids_all) {
 		struct json_tree_node *child;
 		if (!json_tree_node_is_array(ids_node)) {
-			(void)json_tree_node_add_string(response_args, "type",
-				"urn:ietf:params:jmap:error:invalidRequest");
+			jmap_set_method_error(response_args,
+				JMAP_ERROR_INVALID_ARGUMENTS,
+				"ids must be an array of Id", call_id);
 			return;
 		}
 		for (child = json_tree_node_get_child(ids_node); child != NULL;
 		     child = json_tree_node_get_next(child)) {
 			id = jmap_json_str(child);
-			if (id != NULL)
-				array_append(&requested_ids, &id, 1);
+			if (id == NULL) {
+				jmap_set_method_error(response_args,
+					JMAP_ERROR_INVALID_ARGUMENTS,
+					"ids entries must be Id strings", call_id);
+				return;
+			}
+			array_append(&requested_ids, &id, 1);
 		}
 	}
 	for (i = 0; i < array_count(&records); i++) {
-		bool wanted = array_count(&requested_ids) == 0;
+		bool wanted = ids_all;
 
 		rec = array_idx(&records, i);
 		for (j = 0; j < array_count(&requested_ids); j++) {

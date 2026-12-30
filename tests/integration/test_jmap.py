@@ -38,10 +38,15 @@ def test_well_known_and_session(env):
     session = json.loads(text)
     assert set(ALL_CAPS).issubset(session["capabilities"])
     assert session["username"] == "alice"
-    assert session["apiUrl"] == "/jmap/"
-    assert session["eventSourceUrl"] == "/jmap/eventsource/{accountId}"
+    assert session["apiUrl"] == "http://127.0.0.1:18090/jmap/"
+    assert session["eventSourceUrl"] == "http://127.0.0.1:18090/jmap/eventsource/{accountId}"
+    assert "{type}" in session["downloadUrl"]
+    assert isinstance(session["capabilities"][CORE], dict)
+    assert isinstance(
+        session["accounts"][session["primaryAccounts"][MAIL]]["accountCapabilities"], dict
+    )
     assert "state" in session
-    account_id = session["primaryAccounts"][CORE]
+    account_id = session["primaryAccounts"][MAIL]
     assert account_id.startswith("acc_")
     assert "alice" not in account_id
     assert account_id in session["accounts"]
@@ -225,7 +230,7 @@ def test_writes_and_if_in_state(env):
 
 def test_upload_download_and_account_scoping(env):
     status, _, text = http_request(18090, "/jmap/session", "alice", "alice-pass")
-    account_id = json.loads(text)["primaryAccounts"][CORE]
+    account_id = json.loads(text)["primaryAccounts"][MAIL]
     status, _, upload_text = http_request(
         18090,
         f"/jmap/upload/{account_id}/",
@@ -284,4 +289,24 @@ def test_submission_to_mock_sink(env):
     with open(env.capture, encoding="utf-8") as captured:
         assert "Subject: Synthetic fixture message" in captured.read()
     status, body = env.post(ALL_CAPS, [["EmailSubmission/query", {}, "c1"]])
-    assert len(body["methodResponses"][0][1]["resultIds"]) == 1
+    assert len(body["methodResponses"][0][1]["ids"]) == 1
+
+
+def test_public_url_advertised_endpoints(env):
+    status, headers, text = http_request(18093, "/jmap/session", "alice", "alice-pass")
+    assert status == 200
+    session = json.loads(text)
+    origin = "http://127.0.0.1:18093"
+    assert session["apiUrl"] == f"{origin}/jmap/"
+    assert session["downloadUrl"].startswith(f"{origin}/jmap/download/")
+    assert session["uploadUrl"].startswith(f"{origin}/jmap/upload/")
+    assert session["eventSourceUrl"].startswith(f"{origin}/jmap/eventsource/")
+
+    account_id = session["primaryAccounts"][MAIL]
+    status, _, text = http_request(
+        18093, "/jmap/", "alice", "alice-pass",
+        json.dumps({"using": ALL_CAPS,
+                    "methodCalls": [["Mailbox/get", {"accountId": account_id}, "c1"]]}),
+    )
+    assert status == 200
+    assert json.loads(text)["methodResponses"][0][1]["accountId"] == account_id

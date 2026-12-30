@@ -12,6 +12,7 @@
 #include "jmap-mailbox.h"
 #include "jmap-read-methods.h"
 #include "jmap-request.h"
+#include "jmap-session.h"
 #include "jmap-submission.h"
 #include "jmap-write-methods.h"
 
@@ -125,6 +126,142 @@ jmap_resolve_reference_path(struct json_tree_node *responses,
 	return node;
 }
 
+/* Append matched values into dest, flattening array results as required by
+   RFC 8620 section 3.7 wildcard traversal. */
+static bool jmap_pointer_append(const struct json_tree_node *node,
+				struct json_tree_node *dest)
+{
+	const struct json_tree_node *child;
+
+	if (json_tree_node_is_array(node)) {
+		for (child = json_tree_node_get_child(node); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			if (!jmap_pointer_append(child, dest))
+				return FALSE;
+		}
+		return TRUE;
+	}
+	return jmap_json_copy_node(dest, NULL, node);
+}
+
+static bool jmap_pointer_resolve(const struct json_tree_node *node,
+				 const char *const *tokens, unsigned int count,
+				 unsigned int idx, struct json_tree_node *dest,
+				 bool *wildcard_r)
+{
+	const char *tok;
+	struct json_tree_node *child;
+
+	if (idx == count)
+		return jmap_pointer_append(node, dest);
+	tok = tokens[idx];
+	if (strcmp(tok, "*") == 0 && json_tree_node_is_array(node)) {
+		*wildcard_r = TRUE;
+		for (child = json_tree_node_get_child(node); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			if (!jmap_pointer_resolve(child, tokens, count,
+						  idx + 1, dest, wildcard_r))
+				return FALSE;
+		}
+		return TRUE;
+	}
+	if (tok[0] >= '0' && tok[0] <= '9' &&
+	    json_tree_node_is_array(node)) {
+		char *end = NULL;
+		unsigned long num = strtoul(tok, &end, 10);
+
+		if (end == NULL || *end != '\0' || num > UINT_MAX ||
+		    num >= json_tree_node_get_child_count(node))
+			return FALSE;
+		child = jmap_json_index(node, (unsigned int)num);
+		return jmap_pointer_resolve(child, tokens, count, idx + 1, dest,
+					    wildcard_r);
+	}
+	if (json_tree_node_is_object(node)) {
+		child = json_tree_node_get_member(node, tok);
+		if (child == NULL)
+			return FALSE;
+		return jmap_pointer_resolve(child, tokens, count, idx + 1, dest,
+					    wildcard_r);
+	}
+	return FALSE;
+}
+
+/* RFC 8620 section 3.7: object-form result references:
+   "#arg": {"resultOf": callId, "name": method, "path": "/ids"} */
+static struct json_tree_node *
+jmap_resolve_rfc_reference(struct json_tree_node *responses,
+			   const struct json_tree_node *ref,
+			   struct json_tree **owned_tree_r)
+{
+	const char *result_of = jmap_json_str(jmap_json_member(ref, "resultOf"));
+	const char *method = jmap_json_str(jmap_json_member(ref, "name"));
+	const char *path = jmap_json_str(jmap_json_member(ref, "path"));
+	struct json_tree_node *resp, *result_root = NULL;
+	struct json_tree *result_tree;
+	ARRAY_TYPE(const_string) tokens;
+	const char *seg;
+	unsigned int count = 0, i;
+	bool wildcard = FALSE;
+
+	*owned_tree_r = NULL;
+	if (result_of == NULL || method == NULL || path == NULL || path[0] != '/')
+		return NULL;
+	for (resp = json_tree_node_get_child(responses); resp != NULL;
+	     resp = json_tree_node_get_next(resp)) {
+		const char *id = jmap_json_str(jmap_json_index(resp, 2));
+		if (id != NULL && strcmp(id, result_of) == 0)
+			break;
+	}
+	if (resp == NULL || strcmp(method, "error") == 0 ||
+	    strcmp(jmap_json_str(jmap_json_index(resp, 0)), method) != 0)
+		return NULL;
+	t_array_init(&tokens, 8);
+	seg = path + 1;
+	for (;;) {
+		const char *slash = strchr(seg, '/');
+		size_t len = slash == NULL ? strlen(seg) : (size_t)(slash - seg);
+		string_t *unescaped = t_str_new(len);
+		const char *token;
+
+		for (i = 0; i < len; i++) {
+			if (seg[i] == '~' && i + 1 < len) {
+				if (seg[++i] == '1')
+					str_append_c(unescaped, '/');
+				else if (seg[i] == '0')
+					str_append_c(unescaped, '~');
+				else
+					return NULL;
+			} else {
+				str_append_c(unescaped, seg[i]);
+			}
+		}
+		token = str_c(unescaped);
+		array_append(&tokens, &token, 1);
+		if (slash == NULL)
+			break;
+		seg = slash + 1;
+	}
+	if (!json_tree_create_array(&result_root))
+		return NULL;
+	count = array_count(&tokens);
+	result_tree = json_tree_node_get_tree(result_root);
+	if (!jmap_pointer_resolve(jmap_json_index(resp, 1),
+				  array_front(&tokens), count, 0,
+				  result_root, &wildcard)) {
+		json_tree_unref(&result_tree);
+		return NULL;
+	}
+	*owned_tree_r = result_tree;
+	if (!wildcard) {
+		struct json_tree_node *child =
+			json_tree_node_get_child(result_root);
+		if (child != NULL && json_tree_node_get_next(child) == NULL)
+			return child;
+	}
+	return result_root;
+}
+
 static bool jmap_resolve_node(const struct json_tree_node *src,
 			      struct json_tree_node *dest, const char *name,
 			      struct json_tree_node *responses,
@@ -211,6 +348,12 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 	out = json_tree_node_get_tree(root);
 	responses = json_tree_node_add_array(root, "methodResponses");
 	created_ids = json_tree_node_add_object(root, "createdIds");
+	if (ctx->identity != NULL && ctx->identity->username != NULL &&
+	    ctx->settings->jmap_url_prefix != NULL) {
+		(void)json_tree_node_add_string(root, "sessionState",
+			jmap_session_state(ctx->settings,
+					   ctx->identity->username));
+	}
 	if (req.created_ids != NULL) {
 		struct json_tree_node *child;
 		for (child = json_tree_node_get_child(req.created_ids);
@@ -226,14 +369,18 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 		const char *required_cap = NULL;
 		jmap_method_handler_t handler;
 		const char *resolve_error = NULL;
+		bool ids_from_ref = FALSE;
 		struct json_tree_node *resolved_root;
 		struct json_tree *resolved_tree;
 
 		handler = jmap_find_handler(call->method, req.using,
 					    &required_cap);
 		if (handler == NULL) {
+			bool empty_using =
+				json_tree_node_get_child_count(req.using) == 0;
 			jmap_method_error_response(responses,
-				required_cap == NULL ? JMAP_ERROR_UNKNOWN_METHOD :
+				required_cap == NULL || empty_using ?
+					JMAP_ERROR_UNKNOWN_METHOD :
 					JMAP_ERROR_UNKNOWN_CAPABILITY,
 				required_cap == NULL ? "Unknown method" :
 					"Method requires an undeclared capability",
@@ -248,59 +395,146 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 		resolved_tree = json_tree_node_get_tree(resolved_root);
 		{
 			struct json_tree_node *child;
-			bool ok = TRUE;
+			bool ok = TRUE, duplicate_arg = FALSE;
 			for (child = json_tree_node_get_child(call->args);
 			     child != NULL;
 			     child = json_tree_node_get_next(child)) {
-				if (!jmap_resolve_node(child, resolved_root,
-					json_tree_node_get_name(child), responses,
-					&resolve_error)) {
-					ok = FALSE;
+				const char *cname = json_tree_node_get_name(child);
+				if (cname != NULL && cname[0] == '#' &&
+				    jmap_json_member(call->args, cname + 1) != NULL) {
+					duplicate_arg = TRUE;
+					resolve_error =
+						"both literal and referenced argument";
 					break;
+				}
+			}
+			for (child = json_tree_node_get_child(call->args);
+			     ok && child != NULL;
+			     child = json_tree_node_get_next(child)) {
+				const char *cname = json_tree_node_get_name(child);
+				if (cname != NULL && cname[0] == '#') {
+					struct json_tree *owned = NULL;
+					struct json_tree_node *found;
+
+					if (!json_tree_node_is_object(child)) {
+						ok = FALSE;
+						resolve_error =
+							"invalid result reference";
+						break;
+					}
+					found = jmap_resolve_rfc_reference(responses,
+						child, &owned);
+					if (found == NULL ||
+					    !jmap_json_copy_node(resolved_root,
+								 cname + 1, found)) {
+						ok = FALSE;
+						resolve_error =
+							"invalid result reference";
+					}
+					if (strcmp(cname, "#ids") == 0)
+						ids_from_ref = TRUE;
+					if (owned != NULL)
+						json_tree_unref(&owned);
+				} else if (!jmap_resolve_node(child, resolved_root,
+					cname, responses, &resolve_error)) {
+					ok = FALSE;
 				}
 			}
 			if (!ok) {
 				json_tree_unref(&resolved_tree);
 				jmap_method_error_response(responses,
-					JMAP_ERROR_INVALID_REQUEST,
+					duplicate_arg ? JMAP_ERROR_INVALID_ARGUMENTS :
+					JMAP_ERROR_INVALID_RESULT_REFERENCE,
 					resolve_error, call->call_id);
 				continue;
 			}
 		}
-		resp = json_tree_node_add_array(responses, NULL);
-		if (!json_tree_node_add_string(resp, NULL, call->method)) {
+		if (strcmp(call->method, "Core/echo") != 0) {
+			const struct json_tree_node *account =
+				jmap_json_member(resolved_root, "accountId");
+			const char *account_id = jmap_json_str(account);
+
+			if (account == NULL || account_id == NULL) {
+				json_tree_unref(&resolved_tree);
+				jmap_method_error_response(responses,
+					JMAP_ERROR_INVALID_ARGUMENTS,
+					"accountId is required", call->call_id);
+				continue;
+			}
+			if (strcmp(account_id, ctx->account_id) != 0) {
+				json_tree_unref(&resolved_tree);
+				jmap_method_error_response(responses,
+					JMAP_ERROR_ACCOUNT_NOT_FOUND,
+					"Account not found", call->call_id);
+				continue;
+			}
+			/* RFC 8620 section 5.1: /get ids must be null or Id[]. */
+			if (strstr(call->method, "/get") != NULL) {
+				const struct json_tree_node *ids =
+					jmap_json_member(resolved_root, "ids");
+				if (ids != NULL && !json_tree_node_is_null(ids)) {
+					struct json_tree_node *child;
+					bool valid = json_tree_node_is_array(ids);
+					if (valid) {
+						for (child = json_tree_node_get_child(ids);
+						     child != NULL;
+						     child = json_tree_node_get_next(child)) {
+							if (jmap_json_str(child) == NULL) {
+								valid = FALSE;
+								break;
+							}
+						}
+					}
+					if (!valid) {
+						json_tree_unref(&resolved_tree);
+						jmap_method_error_response(responses,
+							ids_from_ref ?
+							JMAP_ERROR_INVALID_RESULT_REFERENCE :
+							JMAP_ERROR_INVALID_ARGUMENTS,
+							"ids must be an array of Id",
+							call->call_id);
+						continue;
+					}
+				}
+			}
+		}
+		if (!json_tree_create_object(&args)) {
 			json_tree_unref(&resolved_tree);
 			json_tree_unref(&out);
 			jmap_request_free(&req);
 			return 500;
 		}
-		args = json_tree_node_add_object(resp, NULL);
 		{
-			struct json_tree_node *child;
-			for (child = json_tree_node_get_child(resolved_root);
-			     child != NULL;
-			     child = json_tree_node_get_next(child)) {
-				(void)jmap_json_copy_node(args,
-					json_tree_node_get_name(child), child);
-			}
-		}
-		(void)json_tree_node_add_string(resp, NULL, call->call_id);
-		{
-			struct json_tree_node *call_created =
-				json_tree_node_add_object(resp, NULL);
-			handler(ctx, resolved_root, args, out, call_created,
+			struct json_tree *call_tree = json_tree_node_get_tree(args);
+			bool is_error;
+
+			jmap_method_error_reset();
+			handler(ctx, resolved_root, args, out, created_ids,
 				responses, call->call_id);
+			is_error = jmap_method_error_occurred();
 			json_tree_unref(&resolved_tree);
+			if (!is_error && strcmp(call->method, "Core/echo") != 0 &&
+			    jmap_json_member(args, "accountId") == NULL) {
+				(void)json_tree_node_add_string(args,
+					"accountId", ctx->account_id);
+			}
+			resp = json_tree_node_add_array(responses, NULL);
+			(void)json_tree_node_add_string(resp, NULL,
+				is_error ? "error" : call->method);
 			{
+				struct json_tree_node *resp_args =
+					json_tree_node_add_object(resp, NULL);
 				struct json_tree_node *child;
-				for (child = json_tree_node_get_child(call_created);
+				for (child = json_tree_node_get_child(args);
 				     child != NULL;
 				     child = json_tree_node_get_next(child)) {
-					(void)json_tree_node_add_string(created_ids,
-						json_tree_node_get_name(child),
-						json_tree_node_get_str(child));
+					(void)jmap_json_copy_node(resp_args,
+						json_tree_node_get_name(child), child);
 				}
 			}
+			(void)json_tree_node_add_string(resp, NULL, call->call_id);
+			(void)json_tree_node_add_object(resp, NULL);
+			json_tree_unref(&call_tree);
 		}
 	}
 

@@ -20,7 +20,7 @@ ALL_CAPS = [CORE, MAIL]
 def _account_id(env):
     status, _, text = http_request(18090, "/jmap/session", "alice", "alice-pass")
     assert status == 200
-    return json.loads(text)["primaryAccounts"][CORE]
+    return json.loads(text)["primaryAccounts"][MAIL]
 
 
 def _upload_dir(env, account_id):
@@ -127,8 +127,10 @@ def test_upload_expiry_and_non_regular_upload_files(env):
     )
     assert status == 404
 
-    # A pre-existing file with the deterministic upload name makes O_EXCL fail.
-    collision = _blob_id(account_id, b"synthetic-collision-payload")
+    # A leftover partial file at the content-addressed path is repaired by
+    # atomic publication, and re-uploading the same payload is idempotent.
+    payload = b"synthetic-collision-payload"
+    collision = _blob_id(account_id, payload)
     collision_path = os.path.join(directory, collision)
     with open(collision_path, "wb") as out:
         out.write(b"existing")
@@ -138,11 +140,19 @@ def test_upload_expiry_and_non_regular_upload_files(env):
             f"/jmap/upload/{account_id}/",
             "alice",
             "alice-pass",
-            b"synthetic-collision-payload",
+            payload,
             content_type="text/plain",
         )
-        assert status == 500
-        assert "serverError" in text
+        assert status == 201
+        assert collision in text
+        status, _, downloaded = http_request(
+            18090,
+            f"/jmap/download/{account_id}/{collision}/note.txt",
+            "alice",
+            "alice-pass",
+        )
+        assert status == 200
+        assert downloaded.encode() == payload
     finally:
         os.unlink(collision_path)
         os.rmdir(os.path.join(directory, dir_blob))
@@ -197,7 +207,7 @@ def test_download_url_and_upload_bound_errors(env):
         assert b"HTTP/1.1 404" in _raw_get(18090, path)
 
     # Empty and oversized upload bodies are rejected with 413.
-    for payload in (b"", b"x" * 5000):
+    for payload in (b"", b"x" * 20000):
         req = (
             f"POST /jmap/upload/{account_id}/ HTTP/1.1\r\n{auth}"
             f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n"

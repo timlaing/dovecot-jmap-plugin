@@ -226,6 +226,13 @@ if [[ "${JMAP_CORE_CHECKS:-0}" == "1" || \
       "${JMAP_WRITE_CHECKS:-0}" == "1" || \
       "${JMAP_SUBMISSION_CHECKS:-0}" == "1" || \
       "${JMAP_FILTER_CHECKS:-0}" == "1" ]]; then
+  printf 'machine 127.0.0.1\n  login alice\n  password alice-pass\n' \
+    > "$TMPDIR/curl-netrc"
+  netrc=(--netrc-file "$TMPDIR/curl-netrc")
+  curl --basic --netrc-file "$TMPDIR/curl-netrc" -s \
+    http://127.0.0.1:18080/jmap/session > "$TMPDIR/session"
+  account_id="$(grep -o 'acc_[a-f0-9]*' "$TMPDIR/session" | head -1)"
+  [[ -n "$account_id" ]]
   post_check() {
     local expected="$1" auth_user="$2" auth_pass="$3" body="$4" expect_text="$5"
     local actual
@@ -287,7 +294,7 @@ fi
 
 if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
   post_check 200 alice alice-pass \
-    '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Mailbox/get",{},"c1"]]}' \
+    "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],\"methodCalls\":[[\"Mailbox/get\",{\"accountId\":\"$account_id\"},\"c1\"]]}" \
     '"totalEmails":1'
   for field in '"role":"inbox"' '"name":"INBOX"' '"myRights"' '"parentId"' \
                '"state"'; do
@@ -303,18 +310,9 @@ if [[ "${JMAP_MAIL_CHECKS:-0}" == "1" ]]; then
   fi
 fi
 
-if [[ "${JMAP_BLOB_CHECKS:-0}" == "1" || \
-      "${JMAP_WRITE_CHECKS:-0}" == "1" ]]; then
-  printf 'machine 127.0.0.1\n  login alice\n  password alice-pass\n' \
-    > "$TMPDIR/curl-netrc"
-  curl --basic --netrc-file "$TMPDIR/curl-netrc" -s \
-    http://127.0.0.1:18080/jmap/session > "$TMPDIR/session"
-  account_id="$(grep -o 'acc_[a-f0-9]*' "$TMPDIR/session" | head -1)"
-  [[ -n "$account_id" ]]
-fi
 if [[ "${JMAP_BLOB_CHECKS:-0}" == "1" ]]; then
   post_check 200 alice alice-pass \
-    '{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/get",{},"c1"]]}' \
+    "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],\"methodCalls\":[[\"Email/get\",{\"accountId\":\"$account_id\"},\"c1\"]]}" \
     '"subject":"Synthetic fixture message"'
   for field in '"bodyStructure"' '"bodyValues"' '"hasAttachment":false' \
                '"mailboxIds"' '"blobId":"bl_'; do
@@ -350,8 +348,8 @@ fi
 if [[ "${JMAP_READ_CHECKS:-0}" == "1" ]]; then
   local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/query\",{},\"c1\"],[\"Email/query\",{},\"c2\"],[\"Thread/get\",{},\"c3\"]]}" \
-    '"resultIds"'
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/query\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c1\"],[\"Email/query\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c2\"],[\"Thread/get\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c3\"]]}" \
+    '"ids"'
   for field in '"total":1' '"emailIds"' '"state":"mb:' '"state":"em:'; do
     grep -qF "$field" "$TMPDIR/response" || {
       printf 'FAIL read query missing %s: %s\n' "$field" \
@@ -362,77 +360,77 @@ if [[ "${JMAP_READ_CHECKS:-0}" == "1" ]]; then
   mb_state="$(grep -o '"state":"mb:[a-f0-9]*"' "$TMPDIR/response" | head -1 | cut -d'"' -f4)"
   [[ -n "$mb_state" ]]
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/changes\",{\"sinceState\":\"$mb_state\"},\"c1\"],[\"Mailbox/queryChanges\",{\"sinceQueryState\":\"$mb_state\"},\"c2\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/changes\",{\"accountId\":\"$account_id\",\"sinceState\":\"$mb_state\"},\"c1\"],[\"Mailbox/queryChanges\",{\"accountId\":\"$account_id\",\"sinceQueryState\":\"$mb_state\"},\"c2\"]]}" \
     '"hasMoreChanges":false'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/changes\",{\"sinceState\":\"em:deadbeef\"},\"c1\"],[\"Thread/changes\",{\"sinceState\":\"th:deadbeef\"},\"c2\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/changes\",{\"accountId\":\"$account_id\",\"sinceState\":\"em:deadbeef\"},\"c1\"],[\"Thread/changes\",{\"accountId\":\"$account_id\",\"sinceState\":\"th:deadbeef\"},\"c2\"]]}" \
     'cannotCalculateChanges'
 fi
 
 if [[ "${JMAP_WRITE_CHECKS:-0}" == "1" ]]; then
   local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/set\",{\"create\":{\"c1\":{\"name\":\"JmapCreated\"}}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/set\",{\"accountId\":\"$account_id\",\"create\":{\"c1\":{\"name\":\"JmapCreated\"}}},\"c1\"]]}" \
     '"createdIds":{"c1":"mb_'
   mb_id="$(sed -n 's/.*"createdIds":{"c1":"\([^"]*\)".*/\1/p' "$TMPDIR/response")"
   [[ -n "$mb_id" ]]
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/get\",{\"ids\":[\"$mb_id\"]},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/get\",{\"accountId\":\"$account_id\",\"ids\":[\"$mb_id\"]},\"c1\"]]}" \
     '"name":"JmapCreated"'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/set\",{\"ifInState\":\"mb:deadbeef\",\"create\":{\"c1\":{\"name\":\"Nope\"}}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/set\",{\"accountId\":\"$account_id\",\"ifInState\":\"mb:deadbeef\",\"create\":{\"c1\":{\"name\":\"Nope\"}}},\"c1\"]]}" \
     'stateMismatch'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/set\",{\"create\":{\"e1\":{\"mailboxIds\":{\"$mb_id\":true},\"subject\":\"Created via JMAP\",\"bodyValues\":{\"p1\":{\"value\":\"Synthetic created body\"}}}}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/set\",{\"accountId\":\"$account_id\",\"create\":{\"e1\":{\"mailboxIds\":{\"$mb_id\":true},\"subject\":\"Created via JMAP\",\"bodyValues\":{\"p1\":{\"value\":\"Synthetic created body\"}}}}},\"c1\"]]}" \
     '"createdIds":{"e1":"em_'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/get\",{},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/get\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c1\"]]}" \
     '"subject":"Created via JMAP"'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/copy\",{\"fromAccountId\":\"acc_other\",\"toAccountId\":\"$account_id\",\"create\":{\"x\":{}}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/copy\",{\"accountId\":\"$account_id\",\"fromAccountId\":\"acc_other\",\"toAccountId\":\"$account_id\",\"create\":{\"x\":{}}},\"c1\"]]}" \
     'authorizationFail'
 fi
 
 if [[ "${JMAP_SUBMISSION_CHECKS:-0}" == "1" ]]; then
   local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:submission"]'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Identity/get\",{},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Identity/get\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c1\"]]}" \
     '"id":"id_'
   identity_id="$(sed -n 's/.*"id":"\(id_[a-f0-9]*\)".*/\1/p' "$TMPDIR/response")"
   [[ -n "$identity_id" ]]
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/get\",{},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/get\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c1\"]]}" \
     '"id":"em_'
   email_id="$(sed -n 's/.*"id":"\(em_[a-f0-9]*\)".*/\1/p' "$TMPDIR/response")"
   [[ -n "$email_id" ]]
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/set\",{\"create\":{\"s1\":{\"emailId\":\"$email_id\",\"identityId\":\"$identity_id\",\"envelope\":{\"mailFrom\":\"alice@example.invalid\",\"rcptTo\":[\"bob@example.invalid\"]}}}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/set\",{\"accountId\":\"$account_id\",\"create\":{\"s1\":{\"emailId\":\"$email_id\",\"identityId\":\"$identity_id\",\"envelope\":{\"mailFrom\":\"alice@example.invalid\",\"rcptTo\":[\"bob@example.invalid\"]}}}},\"c1\"]]}" \
     '"createdIds":{"s1":"sub_'
   grep -qF 'Subject: Synthetic fixture message' "$TMPDIR/captured.eml"
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/get\",{},\"c1\"],[\"EmailSubmission/query\",{},\"c2\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/get\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c1\"],[\"EmailSubmission/query\",{\"accountId\":\"$account_id\",\"accountId\":\"$account_id\"},\"c2\"]]}" \
     '"status":"submitted"'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/set\",{\"create\":{\"s2\":{\"emailId\":\"$email_id\",\"identityId\":\"$identity_id\",\"envelope\":{\"mailFrom\":\"alice@example.invalid\",\"rcptTo\":[\"reject@example.invalid\"]}}}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"EmailSubmission/set\",{\"accountId\":\"$account_id\",\"create\":{\"s2\":{\"emailId\":\"$email_id\",\"identityId\":\"$identity_id\",\"envelope\":{\"mailFrom\":\"alice@example.invalid\",\"rcptTo\":[\"reject@example.invalid\"]}}}},\"c1\"]]}" \
     'Submission rejected by sink'
 fi
 
 if [[ "${JMAP_FILTER_CHECKS:-0}" == "1" ]]; then
   local_caps='["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"]'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"filter\":{\"operator\":\"and\",\"conditions\":[{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"Fixture\"},{\"field\":\"size\",\"operator\":\"gt\",\"value\":\"0\"}]}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"accountId\":\"$account_id\",\"filter\":{\"operator\":\"and\",\"conditions\":[{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"Fixture\"},{\"field\":\"size\",\"operator\":\"gt\",\"value\":\"0\"}]}},\"c1\"]]}" \
     '"total":1'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"filter\":{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"nonexistent\"}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"accountId\":\"$account_id\",\"filter\":{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"nonexistent\"}},\"c1\"]]}" \
     '"total":0'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/query\",{\"filter\":{\"field\":\"role\",\"operator\":\"eq\",\"value\":\"inbox\"}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Mailbox/query\",{\"accountId\":\"$account_id\",\"filter\":{\"field\":\"role\",\"operator\":\"eq\",\"value\":\"inbox\"}},\"c1\"]]}" \
     '"total":1'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"SearchSnippet/get\",{\"filter\":{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"Fixture\"}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"SearchSnippet/get\",{\"accountId\":\"$account_id\",\"filter\":{\"field\":\"subject\",\"operator\":\"contains\",\"value\":\"Fixture\"}},\"c1\"]]}" \
     '"subject"'
   post_check 200 alice alice-pass \
-    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"filter\":{\"operator\":\"and\",\"conditions\":[{\"field\":\"size\",\"operator\":\"gt\",\"value\":\"0\"}]}},\"c1\"]]}" \
+    "{\"using\":$local_caps,\"methodCalls\":[[\"Email/query\",{\"accountId\":\"$account_id\",\"filter\":{\"operator\":\"and\",\"conditions\":[{\"field\":\"size\",\"operator\":\"gt\",\"value\":\"0\"}]}},\"c1\"]]}" \
     'invalid FilterOperator'
 fi
 

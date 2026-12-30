@@ -202,7 +202,7 @@ static bool jmap_state_matches(struct mail_user *user, pool_t pool,
 
 void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args,
-	struct json_tree_node *response_args ATTR_UNUSED,
+	struct json_tree_node *response_args,
 	struct json_tree *tree ATTR_UNUSED,
 	struct json_tree_node *created_ids,
 	struct json_tree_node *method_responses ATTR_UNUSED,
@@ -664,32 +664,45 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 void jmap_email_set_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args, struct json_tree_node *response_args,
 	struct json_tree *tree ATTR_UNUSED, struct json_tree_node *created_ids,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED,
+	const char *call_id ATTR_UNUSED)
 {
 	enum jmap_error_kind kind = JMAP_ERROR_INVALID_REQUEST;
 
 	jmap_email_set_common(ctx, args, FALSE, response_args, created_ids, &kind);
-	(void)method_responses;
-	(void)call_id;
+	if (kind != JMAP_ERROR_INVALID_REQUEST ||
+	    json_tree_node_get_child_count(response_args) == 0) {
+		jmap_set_method_error(response_args, kind,
+			kind == JMAP_ERROR_STATE_MISMATCH ?
+			"ifInState does not match" : "Invalid arguments",
+			call_id);
+	}
 }
 
 void jmap_email_import_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args, struct json_tree_node *response_args,
 	struct json_tree *tree ATTR_UNUSED, struct json_tree_node *created_ids,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED,
+	const char *call_id ATTR_UNUSED)
 {
 	enum jmap_error_kind kind = JMAP_ERROR_INVALID_REQUEST;
 
 	jmap_email_set_common(ctx, args, TRUE, response_args,
 			      created_ids, &kind);
-	(void)method_responses;
-	(void)call_id;
+	if (kind != JMAP_ERROR_INVALID_REQUEST ||
+	    json_tree_node_get_child_count(response_args) == 0) {
+		jmap_set_method_error(response_args, kind,
+			kind == JMAP_ERROR_STATE_MISMATCH ?
+			"ifInState does not match" : "Invalid arguments",
+			call_id);
+	}
 }
 
 void jmap_email_copy_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args, struct json_tree_node *response_args,
 	struct json_tree *tree ATTR_UNUSED, struct json_tree_node *created_ids,
-	struct json_tree_node *method_responses, const char *call_id)
+	struct json_tree_node *method_responses ATTR_UNUSED,
+	const char *call_id ATTR_UNUSED)
 {
 	(void)json_tree_node_add_object(response_args, "created");
 	struct json_tree_node *not_created = json_tree_node_add_object(

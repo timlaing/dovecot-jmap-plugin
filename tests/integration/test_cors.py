@@ -120,7 +120,7 @@ def test_allowed_origin_success_and_error_responses(env):
         assert _header(headers, "Access-Control-Allow-Origin") == origin
 
         # 200 SSE stream
-        account_id = json.loads(text)["primaryAccounts"]["urn:ietf:params:jmap:core"]
+        account_id = json.loads(text)["primaryAccounts"]["urn:ietf:params:jmap:mail"]
         status, headers, text = http_request(
             18090,
             f"/jmap/eventsource/{account_id}",
@@ -217,7 +217,7 @@ def test_early_parse_errors_best_effort_cors(env):
     # Oversized declared body with an allowed Origin: 413 parse bound.
     raw = _send_raw(
         18090,
-        f"POST /jmap/ HTTP/1.1\r\nOrigin: {ALLOWED}\r\nContent-Length: 5000\r\n\r\n",
+        f"POST /jmap/ HTTP/1.1\r\nOrigin: {ALLOWED}\r\nContent-Length: 20000\r\n\r\n",
     )
     assert b"HTTP/1.1 413" in raw
     assert _header(_raw_headers(raw), "Access-Control-Allow-Origin") == ALLOWED
@@ -293,7 +293,7 @@ def test_malformed_header_blocks_no_use_after_free(env):
         f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED}\r\nBad Name: x\r\n\r\n",
         "GET /jmap/session HTTP/1.1\r\nX-Invalid Name: v\r\n\r\n",
         "GET /jmap/session HTTP/1.1\r\n" + "X-H: v\r\n" * 70 + "\r\n",
-        "POST /jmap/ HTTP/1.1\r\nContent-Length: 5000\r\n\r\n",
+        "POST /jmap/ HTTP/1.1\r\nContent-Length: 20000\r\n\r\n",
     ):
         raw = _send_raw(18090, payload)
         assert b"HTTP/1.1 400" in raw or b"HTTP/1.1 413" in raw

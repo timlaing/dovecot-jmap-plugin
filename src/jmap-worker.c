@@ -444,6 +444,9 @@ static void conn_input(struct jmap_conn *conn)
 	const char *data;
 	size_t size, total;
 	const char *error = NULL;
+	size_t max_total = (size_t)worker.settings->jmap_max_request_size +
+		JMAP_HTTP_MAX_REQUEST_LINE +
+		JMAP_HTTP_MAX_HEADERS * JMAP_HTTP_MAX_HEADER_LINE;
 	enum jmap_http_parse_result result;
 	bool parse_error = FALSE;
 
@@ -458,12 +461,15 @@ static void conn_input(struct jmap_conn *conn)
 			conn_destroy(conn);
 		return;
 	}
-	/* Best-effort Origin lookup so early parse/timeout errors are readable
-	   by allowlisted browser clients. Parsed headers remain authoritative. */
-	conn_update_cors_origin(conn, data, size);
-	if (size > worker.settings->jmap_max_request_size +
-	    JMAP_HTTP_MAX_REQUEST_LINE +
-	    JMAP_HTTP_MAX_HEADERS * JMAP_HTTP_MAX_HEADER_LINE) {
+	/* Accumulate up to the configured request bound so large uploads are
+	   not dropped by a small i_stream buffer. Best-effort Origin lookup keeps
+	   early parse/timeout errors readable by allowlisted browser clients. */
+	if (conn->buf == NULL)
+		conn->buf = str_new(conn->pool, 8192);
+	str_append_data(conn->buf, data, size);
+	i_stream_skip(conn->input, size);
+	conn_update_cors_origin(conn, str_c(conn->buf), str_len(conn->buf));
+	if (str_len(conn->buf) > max_total) {
 		conn_send_problem(conn, 413,
 			"urn:ietf:params:jmap:error:limit",
 			"Request Too Large", "HTTP request exceeds configured bounds",
@@ -472,7 +478,7 @@ static void conn_input(struct jmap_conn *conn)
 		return;
 	}
 	T_BEGIN {
-		result = jmap_http_parse(data, size,
+		result = jmap_http_parse(str_c(conn->buf), str_len(conn->buf),
 			(size_t)worker.settings->jmap_max_request_size,
 			&conn->req, &total, &error);
 		if (result == JMAP_HTTP_ERROR) {
@@ -482,7 +488,8 @@ static void conn_input(struct jmap_conn *conn)
 
 			/* Re-scan full received bytes; a cached value from a
 			   partial read may predate a second Origin header. */
-			conn_update_cors_origin(conn, data, size);
+			conn_update_cors_origin(conn, str_c(conn->buf),
+						str_len(conn->buf));
 			conn_send_problem(conn, limit ? 413 : 400,
 				limit ? "urn:ietf:params:jmap:error:limit" :
 					"urn:ietf:params:jmap:error:invalidRequest",
@@ -493,7 +500,7 @@ static void conn_input(struct jmap_conn *conn)
 		} else if (result == JMAP_HTTP_OK) {
 			const char *origin;
 
-			i_stream_skip(conn->input, total);
+			(void)total; /* whole chunk already consumed into conn->buf */
 			guid_128_t req_guid;
 			guid_128_generate(req_guid);
 			conn->request_id = p_strdup(conn->pool,
@@ -616,7 +623,7 @@ static void accept_connections(void *context ATTR_UNUSED)
 		conn = p_new(pool, struct jmap_conn, 1);
 		conn->pool = pool;
 		conn->fd = -1; /* owned by io_stream_create_fd_autoclose() */
-		io_stream_create_fd_autoclose(&fd, 8192, 16384,
+		io_stream_create_fd_autoclose(&fd, 65536, 16384,
 					      &conn->input, &conn->output);
 		conn->deadline = timeout_add(
 			worker.settings->jmap_io_timeout_msecs,

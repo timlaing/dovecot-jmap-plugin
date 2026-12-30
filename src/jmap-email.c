@@ -16,6 +16,7 @@
 #include "str.h"
 #include "jmap-dispatch.h"
 #include "jmap-email.h"
+#include "jmap-errors.h"
 #include "jmap-json.h"
 #include "jmap-mailbox.h"
 
@@ -350,7 +351,7 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 }
 
 void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
-			    const struct json_tree_node *args ATTR_UNUSED,
+			    const struct json_tree_node *args,
 			    struct json_tree_node *response_args,
 			    struct json_tree *tree ATTR_UNUSED,
 			    struct json_tree_node *created_ids ATTR_UNUSED,
@@ -358,28 +359,49 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 			    const char *call_id ATTR_UNUSED)
 {
 	ARRAY_TYPE(jmap_email_record) records;
+	ARRAY_TYPE(const_string) requested_ids;
+	const struct json_tree_node *ids_node = jmap_json_member(args, "ids");
 	const struct jmap_email_record *rec;
 	const char *error = NULL;
 	struct json_tree_node *list, *not_found;
-	unsigned int i;
+	bool ids_all = ids_node == NULL || json_tree_node_is_null(ids_node);
+	unsigned int i, j;
 
 	if (ctx->mail_user == NULL) {
-		(void)json_tree_node_add_string(response_args, "type",
-			"urn:ietf:params:jmap:error:serverError");
+		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+			"Storage unavailable", call_id);
 		return;
 	}
 	if (jmap_email_list(ctx->mail_user, pool_datastack_create(),
 			    &records, &error) < 0) {
-		(void)json_tree_node_add_string(response_args, "type",
-			"urn:ietf:params:jmap:error:serverError");
-		(void)json_tree_node_add_string(response_args, "detail", error);
+		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+			error, call_id);
 		return;
+	}
+	t_array_init(&requested_ids, 16);
+	if (!ids_all) {
+		struct json_tree_node *child;
+		for (child = json_tree_node_get_child(ids_node); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			const char *id = jmap_json_str(child);
+			if (id != NULL)
+				array_append(&requested_ids, &id, 1);
+		}
 	}
 	list = json_tree_node_add_array(response_args, "list");
 	not_found = json_tree_node_add_array(response_args, "notFound");
 	for (i = 0; i < array_count(&records); i++) {
 		struct json_tree *email;
+		bool wanted = ids_all;
+
 		rec = array_idx(&records, i);
+		for (j = 0; !wanted && j < array_count(&requested_ids); j++) {
+			const char *const *req = array_idx(&requested_ids, j);
+			if (strcmp(*req, rec->id) == 0)
+				wanted = TRUE;
+		}
+		if (!wanted)
+			continue;
 		email = jmap_email_serialize(rec);
 		if (email != NULL) {
 			(void)jmap_json_copy_node(list, NULL,
@@ -387,5 +409,17 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 			json_tree_unref(&email);
 		}
 	}
-	(void)not_found;
+	for (j = 0; j < array_count(&requested_ids); j++) {
+		const char *const *req = array_idx(&requested_ids, j);
+		bool found = FALSE;
+		for (i = 0; i < array_count(&records); i++) {
+			rec = array_idx(&records, i);
+			if (strcmp(*req, rec->id) == 0) {
+				found = TRUE;
+				break;
+			}
+		}
+		if (!found)
+			(void)json_tree_node_add_string(not_found, NULL, *req);
+	}
 }

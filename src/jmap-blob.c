@@ -25,6 +25,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -100,9 +101,15 @@ static void jmap_upload_expire(const char *dir, time_t now)
 
 static int jmap_write_file(const char *path, const char *data, size_t size)
 {
-	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+	/* Publish via a per-process temporary file and atomic rename so a
+	   killed worker never leaves a partial blob at the content-addressed
+	   path. A successful re-upload also refreshes the file's expiry. */
+	string_t *tmp = t_str_new(256);
+	int fd;
 	size_t pos = 0;
 
+	str_printfa(tmp, "%s.tmp.%ld", path, (long)getpid());
+	fd = open(str_c(tmp), O_WRONLY | O_CREAT | O_EXCL, 0600);
 	if (fd < 0)
 		return -1;
 	while (pos < size) {
@@ -111,13 +118,13 @@ static int jmap_write_file(const char *path, const char *data, size_t size)
 			if (errno == EINTR)
 				continue;
 			(void)close(fd);
-			(void)unlink(path);
+			(void)unlink(str_c(tmp));
 			return -1;
 		}
 		pos += (size_t)ret;
 	}
-	if (close(fd) < 0) {
-		(void)unlink(path);
+	if (close(fd) < 0 || rename(str_c(tmp), path) < 0) {
+		(void)unlink(str_c(tmp));
 		return -1;
 	}
 	return 0;

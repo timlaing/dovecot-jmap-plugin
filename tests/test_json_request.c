@@ -190,8 +190,8 @@ static int test_request_validation(void)
 	ret |= check_request_reject("using-missing", "{\"methodCalls\":[]}");
 	ret |= check_request_reject("using-not-array",
 		"{\"using\":\"x\",\"methodCalls\":[[\"Core/echo\",{},\"c1\"]]}");
-	ret |= check_request_reject("using-empty",
-		"{\"using\":[],\"methodCalls\":[[\"Core/echo\",{},\"c1\"]]}");
+	/* RFC 8620 section 3.6.1: an empty using array is processed normally,
+	   with each method call returning an unknownMethod error. */
 	ret |= check_request_reject("using-non-string",
 		"{\"using\":[42],\"methodCalls\":[[\"Core/echo\",{},\"c1\"]]}");
 	ret |= check_request_reject("using-unknown",
