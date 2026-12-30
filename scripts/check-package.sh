@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Validate CI and CalVer Debian packages, metadata, conffile preservation and
-# absence of default web-server installation/configuration.
+# absence of default web-server installation or enablement.
 # Must run inside the disposable Ubuntu 26.04 / Dovecot 2.4 container.
 set -euo pipefail
 
@@ -10,10 +10,19 @@ TMPDIR="$(mktemp -d /tmp/jmap-package-check.XXXXXX)"
 trap 'rm -rf "$TMPDIR"' EXIT
 ARCH="$(dpkg --print-architecture)"
 EXPECTED_DEPENDS='dovecot-core (>= 2.4.2), libc6'
-EXPECTED_SUGGESTS='apache2, nginx-light | nginx'
+EXPECTED_SUGGESTS='apache2, nginx'
 WEB_SERVER_PACKAGES=(apache2 nginx nginx-core nginx-full nginx-light)
-WEB_SERVER_CONFIG_DIRS=(/etc/apache2 /etc/nginx)
+WEB_SERVER_ACTIVE_DIRS=(
+  /etc/apache2/conf-enabled
+  /etc/apache2/sites-enabled
+  /etc/apache2/mods-enabled
+  /etc/nginx/conf.d
+  /etc/nginx/sites-enabled
+)
 
+# Track installed web-server packages and auto-active config entries. Merely
+# creating /etc/apache2 or /etc/nginx for disabled conf-available/snippets
+# files is not web-server installation or enablement.
 snapshot_web_server_state() {
   local target="$1" pkg status dir
   : > "$target"
@@ -21,9 +30,9 @@ snapshot_web_server_state() {
     status="$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)"
     printf 'pkg:%s=%s\n' "$pkg" "$status" >> "$target"
   done
-  for dir in "${WEB_SERVER_CONFIG_DIRS[@]}"; do
+  for dir in "${WEB_SERVER_ACTIVE_DIRS[@]}"; do
     if [[ -d "$dir" ]]; then
-      printf 'dir:%s=present\n' "$dir" >> "$target"
+      find "$dir" -maxdepth 1 -mindepth 1 -printf '%p=>%l\n' | LC_ALL=C sort >> "$target"
     else
       printf 'dir:%s=absent\n' "$dir" >> "$target"
     fi
@@ -34,11 +43,22 @@ assert_web_server_unchanged() {
   local baseline="$1" label="$2" current="$TMPDIR/webserver-current"
   snapshot_web_server_state "$current"
   if ! cmp -s "$baseline" "$current"; then
-    printf 'FAIL %s: %s installed or configured a web server by default\n' \
+    printf 'FAIL %s: %s installed or enabled a web server by default\n' \
       "$0" "$label" >&2
     diff -u "$baseline" "$current" >&2 || true
     exit 1
   fi
+}
+
+assert_no_enabled_proxy() {
+  local label="$1" dir
+  for dir in "${WEB_SERVER_ACTIVE_DIRS[@]}"; do
+    if [[ -d "$dir" ]] && grep -Rqs 'dovecot-jmap-proxy.conf' "$dir"; then
+      printf 'FAIL %s: %s left an Apache/nginx proxy snippet enabled\n' \
+        "$0" "$label" >&2
+      exit 1
+    fi
+  done
 }
 
 build_package() {
@@ -58,8 +78,10 @@ build_package() {
   grep -q 'usr/lib/dovecot/modules/settings/lib25_jmap_settings.so' "$TMPDIR/contents-$version"
   grep -q 'usr/lib/dovecot/dovecot-jmap-http' "$TMPDIR/contents-$version"
   grep -q 'etc/dovecot/conf.d/95-jmap.conf' "$TMPDIR/contents-$version"
-  if grep -Eq '(usr/sbin/(apache2|nginx)|etc/(apache2|nginx)/)' "$TMPDIR/contents-$version"; then
-    printf 'FAIL %s: package %s must not ship web server binaries or config\n' \
+  # Disabled snippets in conf-available/ and snippets/ are inert and allowed;
+  # binaries and auto-active config must never be shipped.
+  if grep -Eq '(usr/sbin/(apache2|nginx)|etc/apache2/(sites|mods|conf)-enabled/|etc/nginx/(sites-enabled|conf\.d)/)' "$TMPDIR/contents-$version"; then
+    printf 'FAIL %s: package %s must not ship web server binaries or auto-active config\n' \
       "$0" "$deb" >&2
     exit 1
   fi
@@ -83,13 +105,16 @@ CI_DEB="$(build_package 0.0.0)"
 CALVER_DEB="$(build_package 2026.12.0)"
 
 snapshot_web_server_state "$TMPDIR/webserver-before"
+assert_no_enabled_proxy 'baseline'
 
 # Disposable-container upgrade check: local conffile edits must survive.
 dpkg --install "$CI_DEB" >/dev/null
 assert_web_server_unchanged "$TMPDIR/webserver-before" 'CI 0.0.0 install'
+assert_no_enabled_proxy 'CI 0.0.0 install'
 printf '# synthetic-conffile-upgrade-marker\n' >> /etc/dovecot/conf.d/95-jmap.conf
 dpkg --install "$CALVER_DEB" >/dev/null
 assert_web_server_unchanged "$TMPDIR/webserver-before" 'CalVer 2026.12.0 upgrade'
+assert_no_enabled_proxy 'CalVer 2026.12.0 upgrade'
 grep -qx '# synthetic-conffile-upgrade-marker' /etc/dovecot/conf.d/95-jmap.conf
 
 printf 'PASS package checks: CI 0.0.0, CalVer 2026.12.0, Suggests, lintian, conffile preservation, no default web server\n'
