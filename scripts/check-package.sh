@@ -222,6 +222,10 @@ nginx -t >/dev/null
 
 # Synthetic TLS vhost/server including the snippets plus plain-HTTP neighbours
 # without them: syntax checks and fail-closed plaintext posture.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -keyout "$TMPDIR/synthetic.key" -out "$TMPDIR/synthetic.crt" \
+  -subj '/CN=synthetic.invalid' \
+  -addext 'subjectAltName=DNS:synthetic.invalid,IP:127.0.0.1' >/dev/null 2>&1
 a2enmod proxy proxy_http headers ssl deflate >/dev/null
 cat > "$TMPDIR/apache.conf" <<EOF
 ServerRoot /etc/apache2
@@ -237,8 +241,8 @@ ErrorLog $TMPDIR/apache-error.log
 <VirtualHost 127.0.0.1:18443>
     ServerName synthetic.invalid
     SSLEngine on
-    SSLCertificateFile /etc/ssl/certs/ssl-cert-snakeoil.pem
-    SSLCertificateKeyFile /etc/ssl/private/ssl-cert-snakeoil.key
+    SSLCertificateFile $TMPDIR/synthetic.crt
+    SSLCertificateKeyFile $TMPDIR/synthetic.key
     Include $APACHE_SNIPPET
 </VirtualHost>
 <VirtualHost 127.0.0.1:18080>
@@ -263,8 +267,8 @@ http {
     server {
         listen 127.0.0.1:19443 ssl;
         server_name synthetic.invalid;
-        ssl_certificate /etc/ssl/certs/ssl-cert-snakeoil.pem;
-        ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key;
+        ssl_certificate $TMPDIR/synthetic.crt;
+        ssl_certificate_key $TMPDIR/synthetic.key;
         include $NGINX_SNIPPET;
     }
     server {
@@ -361,8 +365,10 @@ APACHE_STARTED=1
 nginx -c "$TMPDIR/nginx.conf" -p "$TMPDIR"
 NGINX_STARTED=1
 for _ in $(seq 1 30); do
-  if curl -s -o /dev/null -k https://127.0.0.1:18443/jmap/session && \
-     curl -s -o /dev/null -k https://127.0.0.1:19443/jmap/session; then
+  if curl -s -o /dev/null --cacert "$TMPDIR/synthetic.crt" \
+       https://127.0.0.1:18443/jmap/session && \
+     curl -s -o /dev/null --cacert "$TMPDIR/synthetic.crt" \
+       https://127.0.0.1:19443/jmap/session; then
     break
   fi
   sleep 0.1
@@ -370,19 +376,21 @@ done
 
 printf 'machine 127.0.0.1\n  login alice\n  password alice-pass\n' > "$TMPDIR/netrc"
 probe() {
-  timeout 15 curl --basic --netrc-file "$TMPDIR/netrc" -sS \
+  timeout 15 curl --cacert "$TMPDIR/synthetic.crt" --basic \
+    --netrc-file "$TMPDIR/netrc" -sS \
     -o "$TMPDIR/response" -w '%{http_code}' "$@"
 }
 for base in https://127.0.0.1:18443 https://127.0.0.1:19443; do
-  [[ "$(probe -k "$base/.well-known/jmap")" == '302' ]] || \
+  [[ "$(probe "$base/.well-known/jmap")" == '302' ]] || \
     die "$base did not proxy /.well-known/jmap"
-  [[ "$(probe -k "$base/jmap/session")" == '200' ]] || \
+  [[ "$(probe "$base/jmap/session")" == '200' ]] || \
     die "$base did not proxy /jmap/session"
   grep -q '"username":"alice"' "$TMPDIR/response" || \
     die "$base did not authenticate through the Dovecot auth socket"
   account_id="$(grep -o 'acc_[a-f0-9]*' "$TMPDIR/response" | head -1)"
   [[ -n "$account_id" ]] || die "$base session missing account ID"
-  sse="$(timeout 15 curl -k -N --basic --netrc-file "$TMPDIR/netrc" -sS \
+  sse="$(timeout 15 curl --cacert "$TMPDIR/synthetic.crt" -N --basic \
+    --netrc-file "$TMPDIR/netrc" -sS \
     "$base/jmap/eventsource/$account_id" || true)"
   grep -q 'event: state' <<< "$sse" || die "$base SSE stream was not proxied"
 done
