@@ -11,8 +11,10 @@ for the full policy.
 
 - JMAP is disabled by default (`jmap_enabled = no`).
 - The packaged `dovecot-jmap-http.service` unit is disabled by default and
-  enabled/started by `postinst` only when `doveconf jmap_enabled` reports
-  `yes`; `prerm` stops and disables it on removal.
+  enabled/started on fresh install by `postinst` only when `doveconf jmap_enabled`
+  reports `yes`; upgrades preserve an admin `systemctl disable`/`mask`, and
+  `jmap_enabled = no` always stops and disables the unit. `prerm` stops on
+  upgrade and stops/disables on removal.
 - Apache and nginx reverse-proxy snippets ship disabled in `conf-available`
   and `snippets` and never modify active virtual hosts or server blocks on
   install.

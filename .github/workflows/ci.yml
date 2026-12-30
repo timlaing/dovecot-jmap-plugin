@@ -181,11 +181,49 @@ jobs:
       - name: GCC static analyzer
         run: scripts/check-static-analysis.sh
 
+  systemd-pid1:
+    name: systemd-pid1 (dovecot-2.4, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build privileged systemd PID 1 test image
+        run: |
+          set -euo pipefail
+          test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
+          docker build -t jmap-systemd-test -f dev/systemd-test.Dockerfile .
+      - name: Verify active-state checks under systemd PID 1
+        run: |
+          set -euo pipefail
+          name="jmap-systemd-$$"
+          docker run -d --name "$name" --privileged --cgroupns=host \
+            --tmpfs /run --tmpfs /run/lock \
+            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v "$PWD:/workspace" -w /workspace \
+            jmap-systemd-test /lib/systemd/systemd
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 30); do
+            if docker exec "$name" test -d /run/systemd/system; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec -e JMAP_REQUIRE_SYSTEMD_ACTIVE_CHECKS=1 "$name" \
+            bash -lc 'scripts/check-package.sh'
+
   # Aggregate required check. Add every mandatory job to `needs` as it lands.
   gate:
     name: CI / gate
     runs-on: ubuntu-latest
-    needs: [build, unit-tests, config-checks, integration, security-analysis]
+    needs: [build, unit-tests, config-checks, integration, security-analysis, systemd-pid1]
     if: always()
     steps:
       - name: Fail unless all required jobs succeeded
@@ -197,6 +235,7 @@ jobs:
             "config-checks=${{ needs.config-checks.result }}"
             "integration=${{ needs.integration.result }}"
             "security-analysis=${{ needs.security-analysis.result }}"
+            "systemd-pid1=${{ needs.systemd-pid1.result }}"
           )
           failed=0
           for entry in "${results[@]}"; do

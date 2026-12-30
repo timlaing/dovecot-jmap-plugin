@@ -48,19 +48,22 @@ loopback).
 `/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf`, ordered
 `After=dovecot.service` with `Wants=dovecot.service` and `Restart=on-failure`.
 
-Enablement follows `doveconf jmap_enabled` rather than being enabled
-unconditionally. On install, upgrade or `dpkg-reconfigure`, `postinst` checks:
+Unit enablement follows `doveconf jmap_enabled` on fresh install and preserves
+an administrator's manual `systemctl disable` / `systemctl mask` on upgrades:
 
-- `jmap_enabled = no`: `postinst` stops and disables the unit.
-- `jmap_enabled = yes`: `postinst` enables the unit and starts or restarts it,
-  so binary upgrades and configuration changes take effect.
+- Fresh install (`jmap_enabled = no`): the unit stays disabled and stopped.
+- Fresh install (`jmap_enabled = yes`): `postinst` enables and starts the unit.
+- Upgrade or `dpkg-reconfigure`: an enabled unit with `jmap_enabled = yes` is
+  restarted so binary upgrades and configuration changes take effect; an admin
+  `systemctl disable` or `systemctl mask` is preserved.
+- Any configure with `jmap_enabled = no`: `postinst` stops and disables the
+  unit regardless of prior enablement.
 
 On removal, `prerm` stops and disables the unit; `postrm` purges the
-`deb-systemd-helper` state. To enable JMAP later, edit
-`/etc/dovecot/conf.d/95-jmap.conf` and re-run the maintainer script:
+`deb-systemd-helper` state. To enable JMAP after a manual `systemctl disable`,
+enable it explicitly:
 
 ```sh
-dpkg-reconfigure dovecot-jmap-plugin
 systemctl enable --now dovecot-jmap-http.service
 ```
 

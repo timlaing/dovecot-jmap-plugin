@@ -1,41 +1,116 @@
 #!/bin/sh
-# Enable/restart or disable/stop the JMAP HTTP worker according to doveconf.
-# Fail closed (disable and stop) when doveconf fails or jmap_enabled != yes.
+# Manage the JMAP HTTP worker according to doveconf jmap_enabled.
+# Fresh install with jmap_enabled = yes enables/starts the unit. Upgrades and
+# dpkg-reconfigure preserve an admin's manual systemctl disable/mask, and
+# restart an enabled unit so new binaries and settings take effect.
+# jmap_enabled = no always disables and stops the unit.
 set -e
 
 SERVICE=dovecot-jmap-http.service
 
 jmap_enabled() {
     command -v doveconf >/dev/null 2>&1 || return 1
-    value="$(doveconf jmap_enabled 2>/dev/null)" || return 1
-    [ "$value" = "jmap_enabled = yes" ]
+    [ "$(doveconf jmap_enabled 2>/dev/null || true)" = "jmap_enabled = yes" ]
+}
+
+systemd_running() {
+    [ -d /run/systemd/system ]
+}
+
+unit_masked() {
+    if [ -L "/etc/systemd/system/$SERVICE" ] && \
+       [ "$(readlink "/etc/systemd/system/$SERVICE")" = "/dev/null" ]; then
+        return 0
+    fi
+    if systemd_running && command -v systemctl >/dev/null 2>&1; then
+        case "$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)" in
+            masked|masked-runtime) return 0 ;;
+        esac
+    fi
+    return 1
+}
+
+unit_enabled() {
+    if systemd_running && command -v systemctl >/dev/null 2>&1; then
+        systemctl is-enabled --quiet "$SERVICE"
+    elif command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper --quiet is-enabled "$SERVICE"
+    else
+        return 1
+    fi
+}
+
+unit_previously_enabled() {
+    if systemd_running && command -v systemctl >/dev/null 2>&1; then
+        # systemctl is authoritative: deb-systemd-helper statefiles survive a
+        # manual `systemctl disable` and can report a stale "was-enabled".
+        systemctl is-enabled --quiet "$SERVICE"
+    elif command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper --quiet was-enabled "$SERVICE"
+    else
+        return 1
+    fi
+}
+
+enable_unit() {
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        if deb-systemd-helper --quiet debian-installed "$SERVICE"; then
+            # enable is a one-shot; reenable recreates links after a prior
+            # policy disable without relying on stale helper state.
+            deb-systemd-helper reenable "$SERVICE" >/dev/null
+        else
+            # Initial install honours systemctl preset via deb-systemd-helper.
+            deb-systemd-helper enable "$SERVICE" >/dev/null
+        fi
+    fi
+    # A manual `systemctl disable` leaves helper statefiles behind, so
+    # reenable alone can skip link creation. Recover via systemctl on systemd
+    # hosts and verify the link actually exists before returning.
+    if systemd_running && command -v systemctl >/dev/null 2>&1 && \
+       ! systemctl is-enabled --quiet "$SERVICE"; then
+        systemctl enable "$SERVICE" >/dev/null
+    fi
+    unit_enabled
+}
+
+invoke_systemd() {
+    systemd_running && command -v deb-systemd-invoke >/dev/null 2>&1
 }
 
 if [ "${1:-}" = "configure" ]; then
     if command -v deb-systemd-helper >/dev/null 2>&1; then
-        deb-systemd-helper unmask "$SERVICE" >/dev/null || true
+        # Only clears dpkg-created masks, never an admin's systemctl mask.
+        deb-systemd-helper unmask "$SERVICE" >/dev/null 2>&1 || true
     fi
-    if jmap_enabled; then
-        if command -v deb-systemd-helper >/dev/null 2>&1; then
-            # reenable recreates the wants symlink even if an earlier configure
-            # disabled the unit (deb-systemd-helper enable only acts once).
-            deb-systemd-helper reenable "$SERVICE" >/dev/null
-        fi
-        if command -v deb-systemd-invoke >/dev/null 2>&1 && \
-           [ -d /run/systemd/system ]; then
-            # restart (re)starts an inactive enabled unit and restarts a running
-            # one so upgrades and configuration changes take effect; honours
-            # policy-rc.d.
-            deb-systemd-invoke restart "$SERVICE" >/dev/null
-        fi
-    else
-        if command -v deb-systemd-invoke >/dev/null 2>&1 && \
-           [ -d /run/systemd/system ]; then
-            # Stop first: the worker reads jmap_enabled only at startup.
-            deb-systemd-invoke stop "$SERVICE" >/dev/null
-        fi
+
+    if ! jmap_enabled; then
         if command -v deb-systemd-helper >/dev/null 2>&1; then
             deb-systemd-helper disable "$SERVICE" >/dev/null || true
+        fi
+        if invoke_systemd; then
+            deb-systemd-invoke stop "$SERVICE" >/dev/null
+        fi
+        exit 0
+    fi
+
+    if unit_masked; then
+        exit 0
+    fi
+
+    if [ -z "${2:-}" ]; then
+        # Fresh install: enablement follows doveconf jmap_enabled.
+        enable_unit
+        if invoke_systemd; then
+            deb-systemd-invoke restart "$SERVICE" >/dev/null
+        fi
+    elif unit_previously_enabled; then
+        # Upgrade/reconfigure: restart an already-enabled unit; preserve
+        # admin disable state.
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            deb-systemd-helper update-state "$SERVICE" >/dev/null
+        fi
+        if invoke_systemd; then
+            deb-systemd-invoke restart "$SERVICE" >/dev/null
         fi
     fi
 fi

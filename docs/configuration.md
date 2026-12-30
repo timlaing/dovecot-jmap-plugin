@@ -73,9 +73,11 @@ header set or reflect origins the worker rejected.
 
 The Debian package installs `dovecot-jmap-http.service`, which starts
 `/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf` after
-`dovecot.service`. Its `postinst` script enables and (re)starts the unit when
-`doveconf jmap_enabled` reports `yes`, and stops and disables it when `no`;
-`prerm` stops/disables it on removal.
+`dovecot.service`. Its `postinst` script enables/starts the unit on fresh
+install when `doveconf jmap_enabled` reports `yes`, restarts an enabled unit on
+upgrades/reconfigure while preserving an admin `systemctl disable`/`mask`, and
+always stops and disables the unit when `jmap_enabled = no`; `prerm` stops on
+upgrade and stops/disables on removal.
 
 The Apache and nginx snippets are Debian conffiles installed disabled in
 `/etc/apache2/conf-available/dovecot-jmap-proxy.conf` and

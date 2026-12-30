@@ -3,3 +3,6 @@
 dovecot-jmap-plugin: custom-library-search-path RUNPATH /usr/lib/dovecot [usr/lib/dovecot/dovecot-jmap-http]
 # The proxy snippet filename is intentionally fixed by the deployment docs.
 dovecot-jmap-plugin: non-standard-apache2-configuration-name dovecot-jmap-proxy.conf != dovecot-jmap-plugin.conf [etc/apache2/conf-available/dovecot-jmap-proxy.conf]
+# systemctl is used deliberately to verify/recover link state after manual
+# systemctl disable, where deb-systemd-helper statefiles can be stale.
+dovecot-jmap-plugin: maintainer-script-calls-systemctl
