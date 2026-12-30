@@ -1,0 +1,29 @@
+#!/bin/sh
+# Enable and start the JMAP HTTP worker only when JMAP is explicitly enabled.
+# Fail closed (leave the unit disabled/stopped) when doveconf fails or reports
+# jmap_enabled = no.
+set -e
+
+SERVICE=dovecot-jmap-http.service
+
+jmap_enabled() {
+    command -v doveconf >/dev/null 2>&1 || return 1
+    value="$(doveconf jmap_enabled 2>/dev/null)" || return 1
+    [ "$value" = "jmap_enabled = yes" ]
+}
+
+if [ "${1:-}" = "configure" ]; then
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper unmask "$SERVICE" >/dev/null || true
+    fi
+    if jmap_enabled; then
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            deb-systemd-helper enable "$SERVICE" >/dev/null
+        fi
+        if command -v deb-systemd-invoke >/dev/null 2>&1; then
+            deb-systemd-invoke start "$SERVICE" >/dev/null
+        fi
+    elif command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper disable "$SERVICE" >/dev/null || true
+    fi
+fi

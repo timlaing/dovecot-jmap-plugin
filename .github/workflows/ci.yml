@@ -35,7 +35,8 @@ jobs:
           test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
-            build-essential cmake dovecot-core dovecot-dev lintian
+            apache2 build-essential cmake dovecot-core dovecot-dev \
+            lintian nginx systemd
           dpkg --compare-versions "$(dpkg-query -W -f='${Version}' dovecot-core | sed 's/^[^:]*://')" ge 2.4.2
       - name: Configure
         run: >-
@@ -56,6 +57,9 @@ jobs:
           grep -q 'usr/lib/dovecot/modules/lib25_jmap_plugin.so' package-contents.txt
           grep -q 'usr/lib/dovecot/modules/settings/lib25_jmap_settings.so' package-contents.txt
           grep -q 'usr/lib/dovecot/dovecot-jmap-http' package-contents.txt
+          grep -q 'usr/lib/systemd/system/dovecot-jmap-http.service' package-contents.txt
+          grep -q 'etc/apache2/conf-available/dovecot-jmap-proxy.conf' package-contents.txt
+          grep -q 'etc/nginx/snippets/dovecot-jmap-proxy.conf' package-contents.txt
           grep -q 'etc/dovecot/conf.d/95-jmap.conf' package-contents.txt
       - name: Install and validate settings with doveconf
         run: |

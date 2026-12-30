@@ -1,0 +1,10 @@
+#!/bin/sh
+# Remove deb-systemd-helper state on purge.
+set -e
+
+SERVICE=dovecot-jmap-http.service
+
+if [ "${1:-}" = "purge" ] && command -v deb-systemd-helper >/dev/null 2>&1; then
+    deb-systemd-helper purge "$SERVICE" >/dev/null || true
+    deb-systemd-helper unmask "$SERVICE" >/dev/null || true
+fi

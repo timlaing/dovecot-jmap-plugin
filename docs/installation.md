@@ -36,8 +36,95 @@ loopback).
 | `/usr/lib/dovecot/modules/settings/lib25_jmap_settings.so` | Settings module (`doveconf` parser)    |
 | `/usr/lib/dovecot/dovecot-jmap-http`                       | HTTP worker (RPATH `/usr/lib/dovecot`) |
 | `/etc/dovecot/conf.d/95-jmap.conf`                         | Disabled-by-default Debian conffile    |
-| `/usr/share/lintian/overrides/dovecot-jmap-plugin`         | Lintian RUNPATH override               |
+| `/usr/lib/systemd/system/dovecot-jmap-http.service`        | Opt-in systemd unit for the worker     |
+| `/etc/apache2/conf-available/dovecot-jmap-proxy.conf`      | Disabled-by-default Apache TLS include |
+| `/etc/nginx/snippets/dovecot-jmap-proxy.conf`              | Disabled-by-default nginx TLS include  |
+| `/usr/share/lintian/overrides/dovecot-jmap-plugin`         | Lintian overrides                      |
 | `/usr/share/doc/dovecot-jmap-plugin/`                      | Copyright and changelogs               |
+
+## Enabling the systemd unit
+
+`dovecot-jmap-http.service` runs the standalone worker with
+`/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf`, ordered
+`After=dovecot.service` with `Wants=dovecot.service` and `Restart=on-failure`.
+
+The unit ships disabled. On install or upgrade, `postinst` checks
+`doveconf jmap_enabled`:
+
+- `jmap_enabled = no` (default): the unit stays disabled and stopped.
+- `jmap_enabled = yes`: `postinst` enables and starts the unit.
+
+On removal, `prerm` stops and disables the unit; `postrm` purges the
+`deb-systemd-helper` state. To enable JMAP later, edit
+`/etc/dovecot/conf.d/95-jmap.conf` and re-run the maintainer script:
+
+```sh
+dpkg-reconfigure dovecot-jmap-plugin
+systemctl enable --now dovecot-jmap-http.service
+```
+
+## Reverse-proxy includes
+
+Remote TLS termination is required because HTTP Basic credentials are accepted
+only on the loopback listener by default. The package ships reusable snippets
+that are **disabled by default**; installing `apache2` or `nginx` does not
+change any active vhost or server block.
+
+### Apache
+
+```sh
+a2enmod proxy proxy_http headers
+apache2ctl configtest
+```
+
+Include the file inside the chosen TLS `<VirtualHost>` only:
+
+```apache
+<VirtualHost *:443>
+    ServerName jmap.example.invalid
+    SSLEngine on
+    # ... TLS certificate and other site directives ...
+    Include conf-available/dovecot-jmap-proxy.conf
+</VirtualHost>
+
+<VirtualHost *:80>
+    ServerName jmap.example.invalid
+    # Deliberately no JMAP include: never proxy Basic auth over plaintext.
+</VirtualHost>
+```
+
+Do **not** run `a2enconf dovecot-jmap-proxy`. `conf-enabled/*.conf` is loaded
+at server scope and Apache's default `ProxyPassInherit On` propagates
+`ProxyPass` rules to plain-HTTP port-80 vhosts, leaking Basic credentials. The
+snippet sets `ProxyPassInherit Off` inside the including vhost, forwards
+`Host`/`X-Forwarded-For`/`X-Forwarded-Proto`, and disables compression on the
+SSE route.
+
+### nginx
+
+Include the file inside the chosen TLS `server {}` only:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name jmap.example.invalid;
+    # ... TLS certificate and other site directives ...
+    include snippets/dovecot-jmap-proxy.conf;
+}
+
+server {
+    listen 80;
+    server_name jmap.example.invalid;
+    # Deliberately no JMAP include; redirect to HTTPS instead.
+    return 301 https://$host$request_uri;
+}
+```
+
+Do **not** include it in `http {}` (nginx rejects `location` blocks there) or
+in a plain-HTTP `server {}`. The snippet forwards `Host`, `X-Real-IP`,
+`X-Forwarded-For` and `X-Forwarded-Proto`, uses HTTP/1.1, and disables
+buffering, caching and the `Connection` header on `/jmap/eventsource/` so SSE
+streams. Both proxy timeouts exceed the maximum `jmap_io_timeout_msecs`.
 
 Use the [development container](development/testing.md) for all build and test
 work. Configure the listener, TLS termination and authentication before setting

@@ -69,6 +69,27 @@ saturation case as a CORS network error).
 Proxy-level CORS must not duplicate or conflict with worker-level CORS: enable
 CORS in one place only, so a proxy cannot append a second `Access-Control-*`
 header set or reflect origins the worker rejected.
+## Worker service and proxy alignment
+
+The Debian package installs `dovecot-jmap-http.service`, which starts
+`/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf` after
+`dovecot.service`. Its `postinst` script enables/starts the unit only when
+`doveconf jmap_enabled` reports `yes`; with the default `no` it stays disabled
+and stopped, and `prerm` stops/disables it on removal.
+
+The Apache and nginx snippets are Debian conffiles installed disabled in
+`/etc/apache2/conf-available/dovecot-jmap-proxy.conf` and
+`/etc/nginx/snippets/dovecot-jmap-proxy.conf`. Both target
+`http://127.0.0.1:8080` and should be included only inside a TLS
+`<VirtualHost>` / `server {}`; see [Installation](installation.md). If you
+override `jmap_listen` or `jmap_port`, update your included proxy target to
+match. Keep `jmap_allow_plain_auth = no` unless a trusted TLS proxy terminates
+connections for a non-loopback listener.
+
+`jmap_io_timeout_msecs` defaults to `30000` ms (maximum `300000` ms). The
+shipped proxy snippets use `ProxyTimeout 3600` / `timeout=3600` for Apache and
+`proxy_read_timeout 3600s` for nginx, so SSE streams are not cut off by the
+proxy before the worker's own timeout.
 
 ## Synthetic example
 

@@ -1,1 +1,3 @@
 /etc/dovecot/conf.d/95-jmap.conf
+/etc/apache2/conf-available/dovecot-jmap-proxy.conf
+/etc/nginx/snippets/dovecot-jmap-proxy.conf

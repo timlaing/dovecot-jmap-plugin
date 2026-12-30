@@ -10,6 +10,16 @@ for the full policy.
 ## Deployment posture
 
 - JMAP is disabled by default (`jmap_enabled = no`).
+- The packaged `dovecot-jmap-http.service` unit is disabled by default and
+  enabled/started by `postinst` only when `doveconf jmap_enabled` reports
+  `yes`; `prerm` stops and disables it on removal.
+- Apache and nginx reverse-proxy snippets ship disabled in `conf-available`
+  and `snippets` and never modify active vhosts/server blocks on install.
+  Include them **only** inside a TLS `<VirtualHost>` / `server {}`. Never run
+  `a2enconf dovecot-jmap-proxy`: server-scope `ProxyPass` rules with Apache's
+  default `ProxyPassInherit On` would propagate to plain-HTTP port-80 vhosts
+  and expose HTTP Basic credentials in plaintext. Never include the nginx
+  snippet in `http {}` or a plain-HTTP server block.
 - The worker authenticates every request through Dovecot's auth socket and
   resolves the canonical user via userdb; identity is never taken from HTTP
   headers or JSON fields.

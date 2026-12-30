@@ -1,8 +1,18 @@
 # Usage
 
 The JMAP HTTP worker (`dovecot-jmap-http`) is disabled by default. Set
-`jmap_enabled = yes` in `/etc/dovecot/conf.d/95-jmap.conf` and start the
-worker with a Dovecot configuration file:
+`jmap_enabled = yes` in `/etc/dovecot/conf.d/95-jmap.conf` and enable the
+packaged systemd unit:
+
+```sh
+dpkg-reconfigure dovecot-jmap-plugin
+systemctl enable --now dovecot-jmap-http.service
+```
+
+The unit runs `/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf`
+after `dovecot.service`; when `jmap_enabled = no` it remains disabled and
+stopped. For manual or container-local runs, start the worker directly with a
+Dovecot configuration file:
 
 ```sh
 /usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf
@@ -10,13 +20,17 @@ worker with a Dovecot configuration file:
 
 Authenticate with HTTP Basic credentials validated against Dovecot's
 passdb/userdb. The account identity is never taken from HTTP headers or JSON
-fields. Terminate TLS in front of the worker, either on a loopback TCP listener
-(`jmap_listen`/`jmap_port`) or on a local Unix socket (`jmap_unix_socket`).
+fields. Terminate TLS in front of the worker using the reusable Apache or nginx
+include described in [Installation](installation.md); both snippets are opt-in
+and expose only `/.well-known/jmap` and `/jmap/` on the TLS vhost/server that
+includes them.
 
-With `jmap_unix_socket = /run/dovecot/jmap.sock`, the worker listens on
-`AF_UNIX` instead of TCP; add the proxy user to the `jmap_unix_socket_group`
-(default `dovecot`) to access the `0660` socket. Forward both
-`/.well-known/jmap` and `/jmap/` to the Unix upstream: Apache with
+The worker supports either a loopback TCP listener (`jmap_listen`/`jmap_port`)
+or a local Unix socket (`jmap_unix_socket`). With
+`jmap_unix_socket = /run/dovecot/jmap.sock`, the worker listens on `AF_UNIX`
+instead of TCP; add the proxy user to the `jmap_unix_socket_group` (default
+`dovecot`) to access the `0660` socket. Forward both `/.well-known/jmap` and
+`/jmap/` to the Unix upstream: Apache with
 `ProxyPass "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/.well-known/jmap"`
 and `ProxyPass "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/jmap/"`, or
 nginx with `location = /.well-known/jmap { proxy_pass http://unix:/run/dovecot/jmap.sock; }`
@@ -47,7 +61,9 @@ the reverse proxy, never both.
   `capabilities`, `accounts`, `primaryAccounts`, `apiUrl`, `downloadUrl`,
   `uploadUrl`, `eventSourceUrl`, `state` and `username`.
 - `GET /jmap/eventsource/{accountId}` -> bounded Server-Sent Events stream
-  emitting `state` events for the authenticated account (RFC 8620 §7.3).
+  emitting `state` events for the authenticated account (RFC 8620 §7.3). The
+  shipped proxy snippets disable response buffering/caching on this route so
+  events arrive without proxy-side delays.
 
 Account IDs are opaque, stable hashes of the canonical userdb username; no
 filesystem paths are exposed. Server-wide capabilities are kept separate from

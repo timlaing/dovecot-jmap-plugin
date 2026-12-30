@@ -12,10 +12,12 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     gcovr \
     git \
     lintian \
+    nginx \
     python3 \
     python3-pip \
     python3-pytest \
     shellcheck \
+    systemd \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
