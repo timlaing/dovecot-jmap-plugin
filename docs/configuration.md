@@ -69,6 +69,7 @@ saturation case as a CORS network error).
 Proxy-level CORS must not duplicate or conflict with worker-level CORS: enable
 CORS in one place only, so a proxy cannot append a second `Access-Control-*`
 header set or reflect origins the worker rejected.
+
 ## Worker service and proxy alignment
 
 The Debian package installs `dovecot-jmap-http.service`, which starts
