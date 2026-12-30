@@ -204,6 +204,75 @@ int main(void)
 		}
 		json_tree_unref(&tree);
 	}
+	/* RFC 8621 inMailbox / inMailboxOtherThan shorthand and conditions. */
+	p_array_init(&email.mailbox_ids, pool, 2);
+	{
+		const char *id = "mb_inbox";
+		array_append(&email.mailbox_ids, &id, 1);
+	}
+	if (!parse_filter(pool, "{\"inMailbox\":\"mb_inbox\"}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool,
+		"{\"inMailboxOtherThan\":[\"mb_trash\",\"mb_junk\"]}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "inMailbox shorthand filter failed\n");
+		return 1;
+	}
+	{
+		const char *trash = "mb_trash";
+		array_append(&email.mailbox_ids, &trash, 1);
+		if (!parse_filter(pool,
+			"{\"inMailboxOtherThan\":[\"mb_trash\"]}", &root) ||
+		    !jmap_filter_eval_email(root, &email, NULL) ||
+		    !parse_filter(pool,
+			"{\"inMailboxOtherThan\":[\"mb_inbox\","
+			"\"mb_trash\"]}", &root) ||
+		    jmap_filter_eval_email(root, &email, NULL)) {
+			fprintf(stderr,
+				"inMailboxOtherThan multi-mailbox failed\n");
+			return 1;
+		}
+		array_delete(&email.mailbox_ids,
+			     array_count(&email.mailbox_ids) - 1, 1);
+	}
+	if (!parse_filter(pool, "{\"inMailbox\":\"mb_other\"}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool,
+		"{\"field\":\"inMailbox\",\"operator\":\"eq\","
+		"\"value\":\"mb_inbox\"}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool,
+		"{\"field\":\"inMailboxOtherThan\",\"operator\":\"eq\","
+		"\"value\":\"mb_other\"}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool,
+		"{\"field\":\"inMailbox\",\"operator\":\"ne\","
+		"\"value\":\"mb_inbox\"}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "inMailbox condition filter failed\n");
+		return 1;
+	}
+	if (parse_filter(pool, "{\"inMailbox\":7}", &root) ||
+	    parse_filter(pool, "{\"inMailbox\":\"mb_inbox\",\"unknown\":1}",
+			 &root)) {
+		fprintf(stderr, "invalid inMailbox shorthand accepted\n");
+		return 1;
+	}
+	/* Combined constraints all apply (RFC 8621 section 4.4.1). */
+	if (!parse_filter(pool,
+		"{\"inMailbox\":\"mb_inbox\",\"subject\":\"nope\"}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool,
+		"{\"inMailbox\":\"mb_inbox\",\"field\":\"subject\","
+		"\"operator\":\"eq\",\"value\":\"nope\"}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool,
+		"{\"inMailbox\":\"mb_inbox\","
+		"\"inMailboxOtherThan\":[\"mb_other\"]}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "combined filter constraints failed\n");
+		return 1;
+	}
 	pool_unref(&pool);
 	printf("RFC 8621 filter AST, comparators and bounds OK\n");
 	return 0;

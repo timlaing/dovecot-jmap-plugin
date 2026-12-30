@@ -28,6 +28,7 @@ static const struct jmap_settings jmap_default_settings = {
 	.jmap_audit_log = TRUE,
 	.jmap_allow_plain_auth = FALSE,
 	.jmap_cors_origins = "",
+	.jmap_public_url = "",
 };
 
 static bool jmap_cors_port_is_valid(const char *p)
@@ -288,6 +289,30 @@ bool jmap_settings_check(void *set, pool_t pool ATTR_UNUSED,
 	}
 	if (!jmap_cors_origins_valid(s->jmap_cors_origins, error_r))
 		return FALSE;
+	if (s->jmap_public_url == NULL)
+		return FALSE;
+	if (s->jmap_public_url[0] != '\0') {
+		const char *scheme = NULL, *host;
+		bool valid;
+
+		if (strncmp(s->jmap_public_url, "https://", 8) == 0)
+			scheme = "https://";
+		else if (strncmp(s->jmap_public_url, "http://", 7) == 0)
+			scheme = "http://";
+		if (scheme == NULL ||
+		    strlen(s->jmap_public_url) > JMAP_CORS_MAX_ORIGIN_LEN) {
+			*error_r = "jmap_public_url must be an http(s) origin";
+			return FALSE;
+		}
+		host = s->jmap_public_url + strlen(scheme);
+		valid = jmap_cors_origin_is_valid(
+			t_strconcat("https://", host, NULL));
+		if (!valid) {
+			*error_r = "jmap_public_url must be an http(s) origin "
+				"without path or query";
+			return FALSE;
+		}
+	}
 	return TRUE;
 }
 
@@ -309,6 +334,7 @@ static const struct setting_define jmap_setting_defines[] = {
 	DEF(BOOL("jmap_audit_log", jmap_audit_log, struct jmap_settings)),
 	DEF(BOOL("jmap_allow_plain_auth", jmap_allow_plain_auth, struct jmap_settings)),
 	DEF(STR("jmap_cors_origins", jmap_cors_origins, struct jmap_settings)),
+	DEF(STR("jmap_public_url", jmap_public_url, struct jmap_settings)),
 	SETTING_DEFINE_LIST_END
 };
 

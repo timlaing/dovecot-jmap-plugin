@@ -61,7 +61,7 @@ static int expect_status(const char *name, const char *body,
 
 static int test_error_helpers(void)
 {
-	static const unsigned int count = JMAP_ERROR_AUTH_OUTAGE + 2;
+	static const unsigned int count = JMAP_ERROR_ACCOUNT_NOT_FOUND + 1;
 	unsigned int kind;
 	string_t *buf = t_str_new(256);
 	struct ostream *out;
@@ -188,6 +188,160 @@ static int test_reference_paths(void)
 	return ret;
 }
 
+static int test_rfc8620_conformance(void)
+{
+	static const char *const caps[] = {
+		JMAP_CORE_CAPABILITY, JMAP_MAIL_CAPABILITY, NULL
+	};
+	struct jmap_settings settings;
+	struct jmap_dispatch_ctx ctx;
+	struct jmap_identity identity;
+	int ret = 0;
+
+	memset(&settings, 0, sizeof(settings));
+	settings.jmap_max_calls_per_request = 16;
+	settings.jmap_url_prefix = "/jmap/";
+	memset(&identity, 0, sizeof(identity));
+	identity.username = "alice";
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.settings = &settings;
+	ctx.identity = &identity;
+	ctx.account_id = "acc_test";
+
+	T_BEGIN {
+		/* RFC 8620 section 3.7 object-form result references. */
+		{
+			static const char *body =
+				"{\"using\":[\"urn:ietf:params:jmap:core\"],"
+				"\"methodCalls\":["
+				"[\"Core/echo\",{\"list\":["
+				"{\"id\":\"a\",\"emailIds\":[\"e1\",\"e2\"]},"
+				"{\"id\":\"b\",\"emailIds\":[\"e3\"]}],"
+				"\"a/b\":\"ok\",\"*\":\"star\",\"\":\"empty\","
+				"\"type\":\"example\",\"payload\":"
+				"{\"#label\":{\"text\":\"value\"}}},\"c1\"],"
+				"[\"Core/echo\",{\"#ids\":{\"resultOf\":\"c1\","
+				"\"name\":\"Core/echo\",\"path\":\"/list/*/id\"},"
+				"\"#flat\":{\"resultOf\":\"c1\",\"name\":\"Core/echo\","
+				"\"path\":\"/list/*/emailIds\"},"
+				"\"#esc\":{\"resultOf\":\"c1\",\"name\":\"Core/echo\","
+				"\"path\":\"/a~1b\"},\"#first\":{\"resultOf\":\"c1\","
+				"\"name\":\"Core/echo\",\"path\":\"/list/0/id\"},"
+				"\"#star\":{\"resultOf\":\"c1\",\"name\":\"Core/echo\","
+				"\"path\":\"/*\"},"
+				"\"#empty\":{\"resultOf\":\"c1\",\"name\":\"Core/echo\","
+				"\"path\":\"/\"}},\"c2\"]]}";
+			struct json_tree *tree = NULL;
+			unsigned int status = jmap_core_handle_request(&ctx,
+				body, strlen(body), caps, &tree);
+			const char *text = tree == NULL ? "" : jmap_json_to_text(tree);
+			if (status != 200 ||
+			    strstr(text, "\"ids\":[\"a\",\"b\"]") == NULL ||
+			    strstr(text, "\"flat\":[\"e1\",\"e2\",\"e3\"]") == NULL ||
+			    strstr(text, "\"esc\":\"ok\"") == NULL ||
+			    strstr(text, "\"first\":\"a\"") == NULL ||
+			    strstr(text, "\"star\":\"star\"") == NULL ||
+			    strstr(text, "\"empty\":\"empty\"") == NULL ||
+			    strstr(text, "\"type\":\"example\"") == NULL ||
+			    strstr(text, "[\"error\",{") != NULL ||
+			    strstr(text, "\"sessionState\"") == NULL) {
+				fprintf(stderr, "object result refs failed: %s\n", text);
+				ret = 1;
+			}
+			if (tree != NULL)
+				json_tree_unref(&tree);
+		}
+		/* Invalid object-form result references fail closed. */
+		{
+			static const char *const refs[] = {
+				"{\"resultOf\":\"missing\",\"name\":\"Core/echo\",\"path\":\"/v\"}",
+				"{\"resultOf\":\"c1\",\"name\":\"Other/method\",\"path\":\"/v\"}",
+				"{\"resultOf\":\"c1\",\"name\":\"Core/echo\",\"path\":\"v\"}",
+				"{\"resultOf\":\"c1\",\"name\":\"Core/echo\",\"path\":\"/v~2x\"}",
+				"{\"resultOf\":\"c1\",\"name\":\"Core/echo\",\"path\":\"/list/*/nope\"}",
+				"{\"resultOf\":\"c1\",\"name\":\"Core/echo\",\"path\":\"/list/9/id\"}",
+				"{\"resultOf\":\"c1\",\"name\":\"Core/echo\",\"path\":\"/list/4294967296/id\"}",
+				"{\"resultOf\":\"c1\",\"name\":\"Core/echo\",\"path\":\"/v/0\"}",
+				NULL
+			};
+			for (unsigned int i = 0; refs[i] != NULL; i++) {
+				string_t *body = t_str_new(512);
+				struct json_tree *tree = NULL;
+				const char *text;
+				unsigned int status;
+				str_printfa(body,
+					"{\"using\":[\"urn:ietf:params:jmap:core\"],"
+					"\"methodCalls\":[[\"Core/echo\",{\"v\":\"x\","
+					"\"list\":[{\"id\":\"a\"}]},\"c1\"],"
+					"[\"Core/echo\",{\"#out\":%s},\"c2\"]]}", refs[i]);
+				status = jmap_core_handle_request(&ctx, str_c(body),
+					str_len(body), caps, &tree);
+				text = tree == NULL ? "" : jmap_json_to_text(tree);
+				if (status != 200 ||
+				    strstr(text, "invalidResultReference") == NULL) {
+					fprintf(stderr, "bad object ref %u: %s\n",
+						i, text);
+					ret = 1;
+				}
+				if (tree != NULL)
+					json_tree_unref(&tree);
+			}
+		}
+		/* accountId, ids and empty using validation. */
+		{
+			static const char *const bodies[] = {
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Mailbox/get\",{},\"c1\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Mailbox/get\","
+				"{\"accountId\":\"acc_other\"},\"c1\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Mailbox/get\","
+				"{\"accountId\":\"acc_test\",\"ids\":\"bad\"},\"c1\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Mailbox/get\","
+				"{\"accountId\":\"acc_test\",\"ids\":[7]},\"c1\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Mailbox/get\","
+				"{\"accountId\":\"acc_test\",\"ids\":{}},\"c1\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Mailbox/get\","
+				"{\"accountId\":\"acc_test\",\"#ids\":\"bad\"},\"c1\"]]}",
+				"{\"using\":[\"urn:ietf:params:jmap:mail\"],"
+				"\"methodCalls\":[[\"Mailbox/get\","
+				"{\"accountId\":\"acc_test\",\"ids\":[],"
+				"\"#ids\":{\"resultOf\":\"c0\",\"name\":\"Mailbox/get\","
+				"\"path\":\"/ids\"}},\"c1\"]]}",
+				"{\"using\":[],"
+				"\"methodCalls\":[[\"Core/echo\",{},\"c1\"]]}",
+				NULL
+			};
+			static const char *const expected[] = {
+				"invalidArguments", "accountNotFound",
+				"invalidArguments", "invalidArguments",
+				"invalidArguments", "invalidResultReference",
+				"invalidArguments", "unknownMethod", NULL
+			};
+			for (unsigned int i = 0; bodies[i] != NULL; i++) {
+				struct json_tree *tree = NULL;
+				unsigned int status = jmap_core_handle_request(&ctx,
+					bodies[i], strlen(bodies[i]), caps, &tree);
+				const char *text = tree == NULL ? "" :
+					jmap_json_to_text(tree);
+				if (status != 200 ||
+				    strstr(text, expected[i]) == NULL) {
+					fprintf(stderr, "validation case %u: %s\n",
+						i, text);
+					ret = 1;
+				}
+				if (tree != NULL)
+					json_tree_unref(&tree);
+			}
+		}
+	} T_END;
+	return ret;
+}
+
 int main(void)
 {
 	int ret = 0;
@@ -260,6 +414,7 @@ int main(void)
 		}
 		ret |= test_error_helpers();
 		ret |= test_reference_paths();
+		ret |= test_rfc8620_conformance();
 	} T_END;
 	if (ret == 0)
 		printf("RFC 8620 core engine tests OK\n");

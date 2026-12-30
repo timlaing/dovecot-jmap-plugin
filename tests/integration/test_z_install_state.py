@@ -33,13 +33,38 @@ PORT_DOS = 18100
 PORT_SUB = 18101
 
 
+_ACCOUNT_IDS = {}
+
+
+def _account_id(port):
+    if port not in _ACCOUNT_IDS:
+        status, _, text = http_request(port, "/jmap/session", "alice", "alice-pass")
+        assert status == 200, text
+        _ACCOUNT_IDS[port] = json.loads(text)["primaryAccounts"][MAIL]
+    return _ACCOUNT_IDS[port]
+
+
+def _with_account(port, calls):
+    account_id = _account_id(port)
+    return [
+        [
+            name,
+            args
+            if name == "Core/echo" or "accountId" in args
+            else {"accountId": account_id, **args},
+            call_id,
+        ]
+        for name, args, call_id in calls
+    ]
+
+
 def _post(port, calls):
     status, _, text = http_request(
         port,
         "/jmap/",
         "alice",
         "alice-pass",
-        json.dumps({"using": [CORE, MAIL], "methodCalls": calls}),
+        json.dumps({"using": [CORE, MAIL], "methodCalls": _with_account(port, calls)}),
     )
     return status, json.loads(text)
 
@@ -77,7 +102,9 @@ def _stock_state_worker(env, port, extra_conf=()):
             out.write(USERDB.replace("{mail_root}", env.mail_root))
         conf = os.path.join(root, "dovecot.conf")
         with open(conf, "w", encoding="utf-8") as out:
-            out.write(DOVECOT_CONF.format(root=root, enabled="yes", port=port, cors=""))
+            out.write(
+                DOVECOT_CONF.format(root=root, enabled="yes", port=port, cors="", public_url="", max_request_size=16384)
+            )
             out.write(f"state_dir = {stock_state}\n")
             for line in extra_conf:
                 out.write(line + "\n")
@@ -104,7 +131,7 @@ def _stock_state_worker(env, port, extra_conf=()):
 def _account_hash(stock_state, port):
     status, _, text = http_request(port, "/jmap/session", "alice", "alice-pass")
     assert status == 200
-    account_id = json.loads(text)["primaryAccounts"][CORE]
+    account_id = json.loads(text)["primaryAccounts"][MAIL]
     digest = hashlib.sha256(account_id.encode()).hexdigest()[:16]
     return digest, account_id
 
@@ -219,10 +246,13 @@ def test_submission_rejects_precreated_dir_and_symlink(env):
                     json.dumps(
                         {
                             "using": ALL_CAPS,
-                            "methodCalls": [
-                                ["Identity/get", {}, "i1"],
-                                ["Email/get", {}, "e1"],
-                            ],
+                            "methodCalls": _with_account(
+                                PORT_SUB,
+                                [
+                                    ["Identity/get", {}, "i1"],
+                                    ["Email/get", {}, "e1"],
+                                ],
+                            ),
                         }
                     ),
                 )
@@ -238,24 +268,27 @@ def test_submission_rejects_precreated_dir_and_symlink(env):
                     json.dumps(
                         {
                             "using": ALL_CAPS,
-                            "methodCalls": [
+                            "methodCalls": _with_account(
+                                PORT_SUB,
                                 [
-                                    "EmailSubmission/set",
-                                    {
-                                        "create": {
-                                            "s1": {
-                                                "emailId": email_id,
-                                                "identityId": identity_id,
-                                                "envelope": {
-                                                    "mailFrom": "alice@example.invalid",
-                                                    "rcptTo": ["bob@example.invalid"],
-                                                },
+                                    [
+                                        "EmailSubmission/set",
+                                        {
+                                            "create": {
+                                                "s1": {
+                                                    "emailId": email_id,
+                                                    "identityId": identity_id,
+                                                    "envelope": {
+                                                        "mailFrom": "alice@example.invalid",
+                                                        "rcptTo": ["bob@example.invalid"],
+                                                    },
+                                                }
                                             }
-                                        }
-                                    },
-                                    "c1",
-                                ]
-                            ],
+                                        },
+                                        "c1",
+                                    ]
+                                ],
+                            ),
                         }
                     ),
                 )

@@ -31,7 +31,7 @@ PASSWORD = "alice-pass"
 def _account_id(env, user=USER, password=PASSWORD):
     status, _, text = http_request(PORT, "/jmap/session", user, password)
     assert status == 200
-    return json.loads(text)["primaryAccounts"][CORE]
+    return json.loads(text)["primaryAccounts"][MAIL]
 
 
 def _account_hash(account_id):
@@ -202,8 +202,8 @@ def test_z_raw_http_parser_and_auth_errors(env):
     cases = [
         (b"", ""),
         (b"GET /jmap/", ""),
-        (b"X" * 8200, ""),
-        (b"X" * 8200 + b"\r\n\r\n", ""),
+        (b"X" * 8200, "413"),
+        (b"X" * 8200 + b"\r\n\r\n", "413"),
         (b"GET /jmap/\x01 HTTP/1.1\r\n\r\n", "malformed request line"),
         (b"GET\r\n\r\n", "malformed request line"),
         (b"GET /jmap/ HTTP/1.1\n\n", "malformed request line"),
@@ -224,14 +224,14 @@ def test_z_raw_http_parser_and_auth_errors(env):
             b"GET /jmap/session HTTP/1.1\r\nX-Pad: " + b"a" * 4100 + b"\r\n\r\n",
             "header value too long",
         ),
-        (b"GET /jmap/session HTTP/1.1\r\nAuthorization: " + b"a" * 8200 + b"\r\n\r\n", ""),
+        (b"GET /jmap/session HTTP/1.1\r\nAuthorization: " + b"a" * 8200 + b"\r\n\r\n", "413"),
         (b"POST /jmap/ HTTP/1.1\r\nContent-Length: \r\n\r\n", "invalid Content-Length"),
         (b"POST /jmap/ HTTP/1.1\r\nContent-Length: abc\r\n\r\n", "invalid Content-Length"),
         (
             b"POST /jmap/ HTTP/1.1\r\nContent-Length: " + b"9" * 30 + b"\r\n\r\n",
             "invalid Content-Length",
         ),
-        (b"POST /jmap/ HTTP/1.1\r\nContent-Length: 5000\r\n\r\n", "413"),
+        (b"POST /jmap/ HTTP/1.1\r\nContent-Length: 20000\r\n\r\n", "413"),
         (
             b"POST /jmap/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
             "chunked transfer encoding is not supported",
@@ -347,7 +347,7 @@ def test_z_identity_and_submission_reads(env):
     status, body = env.post(ALL_CAPS, [["EmailSubmission/query", {}, "c1"]])
     assert status == 200
     query_args = body["methodResponses"][0][1]
-    assert query_args["total"] == len(query_args["resultIds"])
+    assert query_args["total"] == len(query_args["ids"])
 
     # Record the current state in the journal, then ask for changes from it.
     status, body = env.post(
@@ -383,7 +383,7 @@ def test_z_identity_and_submission_reads(env):
         ALL_CAPS, [["EmailSubmission/query", {}, "c1"]], user="bob", password="bob-pass"
     )
     assert status == 200, body
-    assert isinstance(body["methodResponses"][0][1]["resultIds"], list)
+    assert isinstance(body["methodResponses"][0][1]["ids"], list)
 
 
 def test_z_submission_set_validation_and_dot_stuffing(env):

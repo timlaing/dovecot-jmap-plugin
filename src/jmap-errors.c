@@ -28,6 +28,9 @@ const char *jmap_error_type(enum jmap_error_kind kind)
 	case JMAP_ERROR_DISABLED:		return "disabled";
 	case JMAP_ERROR_TIMEOUT:		return "timeout";
 	case JMAP_ERROR_AUTH_OUTAGE:		return "authOutage";
+	case JMAP_ERROR_INVALID_RESULT_REFERENCE: return "invalidResultReference";
+	case JMAP_ERROR_INVALID_ARGUMENTS:	return "invalidArguments";
+	case JMAP_ERROR_ACCOUNT_NOT_FOUND:	return "accountNotFound";
 	}
 	return "serverError";
 }
@@ -50,6 +53,9 @@ const char *jmap_error_title(enum jmap_error_kind kind)
 	case JMAP_ERROR_DISABLED:		return "Service Unavailable";
 	case JMAP_ERROR_TIMEOUT:		return "Request Timeout";
 	case JMAP_ERROR_AUTH_OUTAGE:		return "Authentication Unavailable";
+	case JMAP_ERROR_INVALID_RESULT_REFERENCE: return "Invalid Result Reference";
+	case JMAP_ERROR_INVALID_ARGUMENTS:	return "Invalid Arguments";
+	case JMAP_ERROR_ACCOUNT_NOT_FOUND:	return "Account Not Found";
 	}
 	return "Internal Error";
 }
@@ -71,6 +77,9 @@ unsigned int jmap_error_status(enum jmap_error_kind kind)
 	case JMAP_ERROR_DISABLED:		return 503;
 	case JMAP_ERROR_TIMEOUT:		return 408;
 	case JMAP_ERROR_AUTH_OUTAGE:		return 503;
+	case JMAP_ERROR_INVALID_RESULT_REFERENCE: return 400;
+	case JMAP_ERROR_INVALID_ARGUMENTS:	return 400;
+	case JMAP_ERROR_ACCOUNT_NOT_FOUND:	return 400;
 	case JMAP_ERROR_SERVER_ERROR:		return 500;
 	}
 	return 500;
@@ -124,14 +133,11 @@ void jmap_method_error_response(struct json_tree_node *method_responses,
 				const char *call_id)
 {
 	struct json_tree_node *resp, *err;
-	string_t *urn = t_str_new(128);
 
 	resp = json_tree_node_add_array(method_responses, NULL);
 	(void)json_tree_node_add_string(resp, NULL, "error");
 	err = json_tree_node_add_object(resp, NULL);
-	str_append(urn, "urn:ietf:params:jmap:error:");
-	str_append(urn, jmap_error_type(kind));
-	(void)json_tree_node_add_string(err, "type", str_c(urn));
+	(void)json_tree_node_add_string(err, "type", jmap_error_type(kind));
 	(void)json_tree_node_add_string(err, "title", jmap_error_title(kind));
 	(void)json_tree_node_add_string(err, "detail",
 					detail == NULL ? "" : detail);
@@ -144,11 +150,8 @@ void jmap_add_object_error(struct json_tree_node *container, const char *key,
 			   enum jmap_error_kind kind, const char *detail)
 {
 	struct json_tree_node *err = json_tree_node_add_object(container, key);
-	string_t *urn = t_str_new(128);
 
-	str_append(urn, "urn:ietf:params:jmap:error:");
-	str_append(urn, jmap_error_type(kind));
-	(void)json_tree_node_add_string(err, "type", str_c(urn));
+	(void)json_tree_node_add_string(err, "type", jmap_error_type(kind));
 	(void)json_tree_node_add_string(err, "title", jmap_error_title(kind));
 	(void)json_tree_node_add_string(err, "detail",
 					detail == NULL ? "" : detail);
@@ -156,15 +159,25 @@ void jmap_add_object_error(struct json_tree_node *container, const char *key,
 					    jmap_error_status(kind));
 }
 
+static bool method_error_occurred = FALSE;
+
+void jmap_method_error_reset(void)
+{
+	method_error_occurred = FALSE;
+}
+
+bool jmap_method_error_occurred(void)
+{
+	return method_error_occurred;
+}
+
 void jmap_set_method_error(struct json_tree_node *response_args,
 			   enum jmap_error_kind kind, const char *detail,
 			   const char *call_id ATTR_UNUSED)
 {
-	string_t *urn = t_str_new(128);
-
-	str_append(urn, "urn:ietf:params:jmap:error:");
-	str_append(urn, jmap_error_type(kind));
-	(void)json_tree_node_add_string(response_args, "type", str_c(urn));
+	method_error_occurred = TRUE;
+	(void)json_tree_node_add_string(response_args, "type",
+					jmap_error_type(kind));
 	(void)json_tree_node_add_string(response_args, "title",
 					jmap_error_title(kind));
 	(void)json_tree_node_add_string(response_args, "detail",

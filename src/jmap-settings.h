@@ -60,6 +60,7 @@ struct jmap_settings {
 	bool jmap_audit_log;
 	bool jmap_allow_plain_auth;
 	const char *jmap_cors_origins;
+	const char *jmap_public_url;
 };
 
 extern const struct setting_parser_info jmap_setting_parser_info;

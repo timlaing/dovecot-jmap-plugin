@@ -83,10 +83,9 @@ bool jmap_request_parse(const char *data, size_t size,
 		goto fail;
 	}
 	using = jmap_json_member(root, "using");
-	if (using == NULL || !json_tree_node_is_array(using) ||
-	    json_tree_node_get_child_count(using) == 0) {
+	if (using == NULL || !json_tree_node_is_array(using)) {
 		*kind_r = JMAP_ERROR_INVALID_REQUEST;
-		*detail_r = "using must be a non-empty array of capabilities";
+		*detail_r = "using must be an array of capabilities";
 		goto fail;
 	}
 	for (child = json_tree_node_get_child(using); child != NULL;

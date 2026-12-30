@@ -4,8 +4,10 @@
 """Additional synthetic HTTP worker edge-case coverage."""
 
 import base64
+import json
 import socket
 import time
+import urllib.request
 
 from conftest import _send_raw
 
@@ -23,13 +25,13 @@ def test_worker_method_and_size_limits(env):
     )
     assert b"HTTP/1.1 400" in raw
 
-    # Body larger than jmap_max_request_size (4096) -> 413.
+    # Body larger than jmap_max_request_size (16384) -> 413.
     raw = _send_raw(
         18090,
         (
-            f"POST /jmap/ HTTP/1.1\r\n{_auth()}Content-Length: 5000\r\nConnection: close\r\n\r\n"
+            f"POST /jmap/ HTTP/1.1\r\n{_auth()}Content-Length: 20000\r\nConnection: close\r\n\r\n"
         ).encode()
-        + b"x" * 5000,
+        + b"x" * 20000,
     )
     assert b"HTTP/1.1 413" in raw
 
@@ -80,3 +82,36 @@ def test_worker_idle_timeout_and_abort(env):
         with socket.create_connection(("127.0.0.1", 18090), timeout=5) as sock:
             sock.sendall(b"POST /jmap/ HTTP/1.1\r\n")
             sock.close()
+
+
+def test_worker_large_upload_accumulation(env):
+    # A valid upload above the i_stream chunk buffer, split across writes,
+    # must be accumulated up to jmap_max_request_size and published atomically.
+    payload = bytes((i * 31 + 7) % 256 for i in range(70000))
+    account_id = env.account_ids["alice"]
+    header = (
+        f"POST /jmap/upload/{account_id}/ HTTP/1.1\r\n{_auth()}"
+        f"Content-Type: application/octet-stream\r\n"
+        f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
+    ).encode()
+    with socket.create_connection(("127.0.0.1", 18094), timeout=10) as sock:
+        sock.sendall(header)
+        for offset in range(0, len(payload), 8192):
+            sock.sendall(payload[offset : offset + 8192])
+            time.sleep(0.002)
+        chunks = []
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    raw = b"".join(chunks)
+    assert b"HTTP/1.1 201" in raw, raw[:200]
+    body = json.loads(raw.split(b"\r\n\r\n", 1)[1])
+    blob_id = body["blobId"]
+    req = urllib.request.Request(
+        f"http://127.0.0.1:18094/jmap/download/{account_id}/{blob_id}/payload.bin",
+        headers={"Authorization": "Basic " + base64.b64encode(b"alice:alice-pass").decode()},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        assert resp.read() == payload

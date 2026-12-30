@@ -9,12 +9,27 @@
 #include "jmap-blob.h"
 #include "jmap-dispatch.h"
 #include "jmap-errors.h"
+#include "jmap-http.h"
 #include "jmap-json.h"
 #include "jmap-request.h"
 #include "jmap-session.h"
 #include "jmap-worker.h"
 
+#include <ctype.h>
 #include <string.h>
+#include <strings.h>
+
+static bool jmap_content_type_is_json(const char *value)
+{
+	size_t len = strlen("application/json");
+
+	if (value == NULL || strncasecmp(value, "application/json", len) != 0)
+		return FALSE;
+	value += len;
+	while (*value == ' ' || *value == '\t')
+		value++;
+	return *value == '\0' || *value == ';';
+}
 
 static const char *jmap_route_path(const char *target)
 {
@@ -95,8 +110,14 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 		jmap_route_audit(ctx, 302, "well-known");
 	} else if (strcmp(ctx->req->method, "GET") == 0 &&
 		   strcmp(path, session_path) == 0) {
+		const char *host = jmap_http_find_header(ctx->req, "Host");
+		const char *public_url = ctx->settings->jmap_public_url;
+		const char *origin = public_url != NULL && public_url[0] != '\0' ?
+			public_url : t_strconcat("http://",
+				host == NULL || host[0] == '\0' ? "localhost" :
+				host, NULL);
 		struct json_tree *tree = jmap_session_build(ctx->settings,
-			ctx->identity->username);
+			ctx->identity->username, origin);
 		if (tree == NULL) {
 			jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
 				"Unable to build session object", NULL,
@@ -113,6 +134,16 @@ void jmap_worker_handle(struct jmap_request_context *ctx)
 	} else if (strcmp(ctx->req->method, "POST") == 0 &&
 		   strcmp(path, prefix) == 0) {
 		struct jmap_dispatch_ctx dctx;
+		const char *content_type = jmap_http_find_header(ctx->req,
+			"Content-Type");
+
+		if (!jmap_content_type_is_json(content_type)) {
+			jmap_error_problem(ctx->output, JMAP_ERROR_INVALID_REQUEST,
+				"Content-Type must be application/json", NULL,
+				ctx->cors_origin);
+			jmap_route_audit(ctx, 400, "api");
+			return;
+		}
 		struct json_tree *response = NULL;
 		unsigned int status;
 

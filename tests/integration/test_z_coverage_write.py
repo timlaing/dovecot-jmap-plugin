@@ -128,7 +128,7 @@ def _candidate_email_ids(env, subject, extra_ids=None):
         ],
     )
     assert status == 200
-    ids.extend(body["methodResponses"][0][1].get("resultIds", []))
+    ids.extend(body["methodResponses"][0][1].get("ids", []))
     ids.extend(extra_ids or [])
     return list(dict.fromkeys(ids))
 
@@ -146,7 +146,7 @@ def _email_update_id(env, subject, keywords, extra_ids=None):
 def _account_id(env):
     status, _, text = http_request(18090, "/jmap/session", "alice", "alice-pass")
     assert status == 200
-    return json.loads(text)["primaryAccounts"][CORE]
+    return json.loads(text)["primaryAccounts"][MAIL]
 
 
 def _states(env):
@@ -160,11 +160,7 @@ def test_core_json_and_envelope_errors(env):
         ("[]", "Request envelope must be a JSON object"),
         (
             json.dumps({"methodCalls": [["Core/echo", {}, "c1"]]}),
-            "using must be a non-empty array",
-        ),
-        (
-            json.dumps({"using": [], "methodCalls": [["Core/echo", {}, "c1"]]}),
-            "using must be a non-empty array",
+            "using must be an array of capabilities",
         ),
         (
             json.dumps({"using": [123], "methodCalls": [["Core/echo", {}, "c1"]]}),
@@ -335,7 +331,7 @@ def test_core_json_and_envelope_errors(env):
         name, args, cid = body["methodResponses"][i + 1][:3]
         assert name == "error"
         assert cid == f"r{i}"
-        assert "invalidRequest" in args["type"]
+        assert "invalidResultReference" in args["type"]
 
     status, body = _post(
         env,
@@ -563,7 +559,17 @@ def test_email_set_create_validation_and_ids(env):
                 },
                 "c1",
             ],
-            ["Core/echo", {"created_id": "#c1/3/ref_e"}, "c2"],
+            [
+                "Core/echo",
+                {
+                    "#created_id": {
+                        "resultOf": "c1",
+                        "name": "Email/set",
+                        "path": "/created/ref_e/id",
+                    }
+                },
+                "c2",
+            ],
         ],
     )
     assert status == 200
@@ -588,10 +594,11 @@ def test_email_set_if_in_state_and_import(env):
         ],
     )
     assert status == 200
-    args = body["methodResponses"][0][1]
-    # Dispatch pre-populates method args from the request; the mismatch returns
-    # early without adding any response fields.
-    assert args["ifInState"] == "em:deadbeef"
+    name, args = body["methodResponses"][0][:2]
+    # RFC 8620: method-level errors are returned as an error invocation and do
+    # not echo request arguments.
+    assert name == "error"
+    assert "stateMismatch" in args["type"]
     assert "created" not in args
     assert "rejected" not in body["createdIds"]
 
@@ -676,9 +683,9 @@ def test_email_set_if_in_state_and_import(env):
         ],
     )
     assert status == 200
-    args = body["methodResponses"][0][1]
-    assert args["ifInState"] == "em:deadbeef"
-    assert "created" not in args
+    name, args = body["methodResponses"][0][:2]
+    assert name == "error"
+    assert "stateMismatch" in args["type"]
     assert "nope" not in body["createdIds"]
 
 

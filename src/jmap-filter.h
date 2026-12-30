@@ -45,6 +45,7 @@ struct jmap_filter_node {
 	enum jmap_compare_op op;
 	const char *field;
 	const char *value;
+	ARRAY_TYPE(const_string) values;
 	bool bool_value;
 	struct jmap_filter_node *left, *right;
 };
