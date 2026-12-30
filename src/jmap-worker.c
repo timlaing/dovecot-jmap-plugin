@@ -445,6 +445,16 @@ static void conn_input(struct jmap_conn *conn)
 			conn_destroy(conn);
 		return;
 	}
+	/* Best-effort Origin lookup so early parse/timeout errors are readable
+	   by allowlisted browser clients. Parsed headers remain authoritative. */
+	if (conn->cors_origin == NULL) {
+		const char *origin = NULL;
+
+		if (jmap_http_extract_allowed_origin(
+				data, size,
+				worker.settings->jmap_cors_origins, &origin))
+			conn->cors_origin = p_strdup(conn->pool, origin);
+	}
 	if (size > worker.settings->jmap_max_request_size +
 	    JMAP_HTTP_MAX_REQUEST_LINE +
 	    JMAP_HTTP_MAX_HEADERS * JMAP_HTTP_MAX_HEADER_LINE) {
@@ -480,6 +490,7 @@ static void conn_input(struct jmap_conn *conn)
 			conn_persist_request(conn);
 			conn->req_ready = TRUE;
 			io_remove(&conn->io);
+			conn->cors_origin = NULL;
 			origin = jmap_http_find_header(&conn->req, "Origin");
 			if (jmap_cors_origin_allowed(
 					worker.settings->jmap_cors_origins,
@@ -521,6 +532,11 @@ static void conn_input(struct jmap_conn *conn)
 			} else if (!conn_start_auth(conn)) {
 				conn_destroy(conn);
 			}
+		}
+		if (result != JMAP_HTTP_OK) {
+			/* Parsed strings live in the T_BEGIN frame; clear them so
+			   timeout/deadline audit never reads freed memory. */
+			memset(&conn->req, 0, sizeof(conn->req));
 		}
 	} T_END;
 }

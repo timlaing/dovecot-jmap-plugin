@@ -5,10 +5,12 @@
  */
 
 #include "lib.h"
+#include "net.h"
 #include "str.h"
 #include "jmap-settings.h"
 
 #include <string.h>
+#include <sys/socket.h>
 
 static const struct jmap_settings jmap_default_settings = {
 	.jmap_enabled = FALSE,
@@ -28,53 +30,77 @@ static const struct jmap_settings jmap_default_settings = {
 	.jmap_cors_origins = "",
 };
 
+static bool jmap_cors_port_is_valid(const char *p)
+{
+	unsigned int port = 0;
+
+	if (*p == '\0' || p[0] == '0' || strlen(p) > 5)
+		return FALSE;
+	for (; *p != '\0'; p++) {
+		if (*p < '0' || *p > '9')
+			return FALSE;
+		port = port * 10 + (unsigned int)(*p - '0');
+	}
+	return port >= 1 && port <= 65535;
+}
+
 bool jmap_cors_origin_is_valid(const char *origin)
 {
 	static const char scheme[] = "https://";
-	const char *host, *colon, *p;
+	const char *host, *colon, *after_host;
 	size_t host_len, i;
-	unsigned int port = 0;
+	struct ip_addr ip;
 
 	if (origin == NULL || strlen(origin) > JMAP_CORS_MAX_ORIGIN_LEN ||
 	    strncmp(origin, scheme, sizeof(scheme) - 1) != 0)
 		return FALSE;
 	host = origin + sizeof(scheme) - 1;
-	colon = strchr(host, ':');
-	host_len = colon == NULL ? strlen(host) : (size_t)(colon - host);
-	if (host_len == 0 || host_len > 253)
-		return FALSE;
-	i = 0;
-	while (i < host_len) {
-		size_t start = i, label_len;
+	if (host[0] == '[') {
+		/* Bracketed IPv6 literal, serialized canonically by browsers. */
+		char literal[46];
+		const char *end = strchr(host + 1, ']');
 
-		while (i < host_len &&
-		       ((host[i] >= 'a' && host[i] <= 'z') ||
-			(host[i] >= '0' && host[i] <= '9') ||
-			host[i] == '-'))
-			i++;
-		label_len = i - start;
-		if (label_len == 0 || label_len > 63 ||
-		    host[start] == '-' || host[i - 1] == '-')
+		if (end == NULL)
 			return FALSE;
-		if (i == host_len)
-			break;
-		if (host[i] != '.')
+		host_len = (size_t)(end - (host + 1));
+		if (host_len == 0 || host_len > 45)
 			return FALSE;
-		i++;
-	}
-	if (colon != NULL) {
-		p = colon + 1;
-		if (*p == '\0' || p[0] == '0' || strlen(p) > 5)
+		memcpy(literal, host + 1, host_len);
+		literal[host_len] = '\0';
+		if (strchr(literal, '%') != NULL ||
+		    net_addr2ip(literal, &ip) != 0 || ip.family != AF_INET6 ||
+		    strcmp(literal, net_ip2addr(&ip)) != 0)
 			return FALSE;
-		for (; *p != '\0'; p++) {
-			if (*p < '0' || *p > '9')
+		after_host = end + 1;
+	} else {
+		colon = strchr(host, ':');
+		host_len = colon == NULL ? strlen(host) : (size_t)(colon - host);
+		if (host_len == 0 || host_len > 253)
+			return FALSE;
+		i = 0;
+		while (i < host_len) {
+			size_t start = i, label_len;
+
+			while (i < host_len &&
+			       ((host[i] >= 'a' && host[i] <= 'z') ||
+				(host[i] >= '0' && host[i] <= '9') ||
+				host[i] == '-'))
+				i++;
+			label_len = i - start;
+			if (label_len == 0 || label_len > 63 ||
+			    host[start] == '-' || host[i - 1] == '-')
 				return FALSE;
-			port = port * 10 + (unsigned int)(*p - '0');
+			if (i == host_len)
+				break;
+			if (host[i] != '.')
+				return FALSE;
+			i++;
 		}
-		if (port < 1 || port > 65535)
-			return FALSE;
+		after_host = colon;
 	}
-	return TRUE;
+	if (after_host == NULL || *after_host == '\0')
+		return TRUE;
+	return *after_host == ':' && jmap_cors_port_is_valid(after_host + 1);
 }
 
 bool jmap_cors_origins_valid(const char *value, const char **error_r)

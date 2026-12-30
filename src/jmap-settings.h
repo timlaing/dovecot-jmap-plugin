@@ -36,7 +36,8 @@
 #define JMAP_MIN_IO_TIMEOUT_MSECS 1000U
 #define JMAP_MAX_IO_TIMEOUT_MSECS 300000U
 
-/* Exact HTTPS origin: "https://" (8) + DNS host (253) + ":65535" (6). */
+/* Exact HTTPS origin: "https://" (8) + DNS host (253) + ":65535" (6);
+   bracketed canonical IPv6 literals are also accepted. */
 #define JMAP_CORS_MAX_ORIGIN_LEN 267U
 #define JMAP_CORS_MAX_ORIGINS 16U
 #define JMAP_CORS_MAX_VALUE_LEN 4096U
@@ -68,7 +69,8 @@ extern const char *jmap_settings_version;
 bool jmap_settings_check(void *set, pool_t pool, const char **error_r);
 
 /* Fail-closed exact-origin parser/matcher: lowercase HTTPS scheme, DNS-style
-   host and optional numeric port only; no wildcards, paths or userinfo. */
+   host or bracketed canonical IPv6 literal and optional numeric port only;
+   no wildcards, paths, zone IDs or userinfo. */
 bool jmap_cors_origin_is_valid(const char *origin);
 bool jmap_cors_origins_valid(const char *value, const char **error_r);
 bool jmap_cors_origin_allowed(const char *cors_origins, const char *origin);

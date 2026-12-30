@@ -289,13 +289,66 @@ static int test_cors_response(void)
 	return 0;
 }
 
+static int test_extract_allowed_origin(void)
+{
+	static const char list[] = "https://client.example.invalid, "
+		"https://[::1]:8443";
+	static const struct {
+		const char *data;
+		const char *cors_origins;
+		bool expect;
+		const char *origin;
+	} cases[] = {
+		{ "GET /jmap/ HTTP/1.1\r\n"
+		  "Host: example.invalid\r\n"
+		  "Origin: https://client.example.invalid\r\n\r\n",
+		  list, TRUE, "https://client.example.invalid" },
+		{ "GET /jmap/ HTTP/1.1\r\norigin:\t https://[::1]:8443 \r\n",
+		  list, TRUE, "https://[::1]:8443" },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.inv",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://evil.example.invalid\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n"
+		  "Origin: https://evil.example.invalid\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n"
+		  "Bad: a\x01b\r\n",
+		  list, FALSE, NULL },
+		{ "GET /jmap/ HTTP/1.1\r\nOrigin: https://client.example.invalid\r\n",
+		  "", FALSE, NULL },
+		{ NULL, NULL, FALSE, NULL }
+	};
+	unsigned int i;
+
+	for (i = 0; cases[i].data != NULL; i++) {
+		const char *origin = "unset";
+		bool ret = jmap_http_extract_allowed_origin(cases[i].data,
+			strlen(cases[i].data), cases[i].cors_origins, &origin);
+
+		if (ret != cases[i].expect ||
+		    (ret && strcmp(origin, cases[i].origin) != 0) ||
+		    (!ret && origin != NULL)) {
+			fprintf(stderr, "extract origin case %u failed: "
+				"got %d/%s expected %d/%s\n", i, (int)ret,
+				origin == NULL ? "(null)" : origin,
+				(int)cases[i].expect,
+				cases[i].origin == NULL ? "(null)" :
+				cases[i].origin);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int main(void)
 {
 	int ret;
 
 	T_BEGIN {
 		ret = (test_parse() != 0 || test_problem_escaping() != 0 ||
-		       test_cors_response() != 0) ? 1 : 0;
+		       test_cors_response() != 0 ||
+		       test_extract_allowed_origin() != 0) ? 1 : 0;
 	} T_END;
 	if (ret != 0) {
 		fprintf(stderr, "http tests failed\n");

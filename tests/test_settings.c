@@ -185,6 +185,7 @@ static int test_cors_origins(void)
 	static const char *const allowed[] = {
 		"https://client.example.invalid",
 		"https://app.example.invalid:8443",
+		"https://[::1]:8443",
 		NULL
 	};
 	static const char *const denied[] = {
@@ -193,15 +194,17 @@ static int test_cors_origins(void)
 		"https://client.example.invalid:8443",
 		"https://sub.client.example.invalid",
 		"http://client.example.invalid",
+		"https://[::1]",
 		"*",
 		NULL
 	};
 	const char *list = " https://client.example.invalid , "
-		"https://app.example.invalid:8443 ";
+		"https://app.example.invalid:8443 , https://[::1]:8443 ";
 	unsigned int i;
 
 	if (!jmap_cors_origin_allowed(list, allowed[0]) ||
 	    !jmap_cors_origin_allowed(list, allowed[1]) ||
+	    !jmap_cors_origin_allowed(list, allowed[2]) ||
 	    jmap_cors_origin_allowed(list, NULL) ||
 	    jmap_cors_origin_allowed(list, "")) {
 		fprintf(stderr, "CORS origin matching incorrect\n");
@@ -266,6 +269,44 @@ int main(void)
 		const char *value;
 		bool valid;
 	} cases[] = {
+		{ "jmap_cors_origins", "", TRUE },
+		{ "jmap_cors_origins", "https://client.example.invalid", TRUE },
+		{ "jmap_cors_origins", "https://client.example.invalid, "
+			"https://app.example.invalid:8443", TRUE },
+		{ "jmap_cors_origins", "https://[::1]", TRUE },
+		{ "jmap_cors_origins", "https://[::1]:8443", TRUE },
+		{ "jmap_cors_origins", "https://[2001:db8::1]:443", TRUE },
+		{ "jmap_cors_origins", "https://127.0.0.1:8443", TRUE },
+		{ "jmap_cors_origins", "https://[::1", FALSE },
+		{ "jmap_cors_origins", "https://[]", FALSE },
+		{ "jmap_cors_origins", "https://[fe80::1%eth0]", FALSE },
+		{ "jmap_cors_origins", "https://[0:0:0:0:0:0:0:1]", FALSE },
+		{ "jmap_cors_origins", "https://[::1]:0", FALSE },
+		{ "jmap_cors_origins", "https://[::1]:65536", FALSE },
+		{ "jmap_cors_origins", "https://[::1]/path", FALSE },
+		{ "jmap_cors_origins", "*", FALSE },
+		{ "jmap_cors_origins", "https://*.example.invalid", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid,*", FALSE },
+		{ "jmap_cors_origins", "http://client.example.invalid", FALSE },
+		{ "jmap_cors_origins", "HTTPS://client.example.invalid", FALSE },
+		{ "jmap_cors_origins", "https://Client.Example.Invalid", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid/", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid/path", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid?x=1", FALSE },
+		{ "jmap_cors_origins", "https://user@client.example.invalid", FALSE },
+		{ "jmap_cors_origins", "https://", FALSE },
+		{ "jmap_cors_origins", "https://-bad.example.invalid", FALSE },
+		{ "jmap_cors_origins", "https://bad-.example.invalid", FALSE },
+		{ "jmap_cors_origins", "https://bad..example.invalid", FALSE },
+		{ "jmap_cors_origins", "https://exa mple.invalid", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid:0", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid:0443", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid:65536", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid:abc", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid,", FALSE },
+		{ "jmap_cors_origins", ",https://client.example.invalid", FALSE },
+		{ "jmap_cors_origins", "https://client.example.invalid,"
+			"https://client.example.invalid", FALSE },
 		{ "jmap_enabled", "yes", TRUE },
 		{ "jmap_enabled", "no", TRUE },
 		{ "jmap_url_prefix", "/jmap/v1/", TRUE },
@@ -301,31 +342,7 @@ int main(void)
 		{ "jmap_url_prefix", "/jmap/?x=1/", FALSE },
 		{ "jmap_url_prefix", "/jmap/#x/", FALSE },
 		{ "unknown_setting", "yes", FALSE },
-		{ "jmap_cors_origins", "", TRUE },
-		{ "jmap_cors_origins", "https://client.example.invalid", TRUE },
-		{ "jmap_cors_origins", "https://client.example.invalid, "
-		{ "jmap_cors_origins", "*", FALSE },
-		{ "jmap_cors_origins", "https://*.example.invalid", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid,*", FALSE },
-		{ "jmap_cors_origins", "http://client.example.invalid", FALSE },
-		{ "jmap_cors_origins", "HTTPS://client.example.invalid", FALSE },
-		{ "jmap_cors_origins", "https://Client.Example.Invalid", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid/", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid/path", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid?x=1", FALSE },
-		{ "jmap_cors_origins", "https://user@client.example.invalid", FALSE },
-		{ "jmap_cors_origins", "https://", FALSE },
-		{ "jmap_cors_origins", "https://-bad.example.invalid", FALSE },
-		{ "jmap_cors_origins", "https://bad-.example.invalid", FALSE },
-		{ "jmap_cors_origins", "https://bad..example.invalid", FALSE },
-		{ "jmap_cors_origins", "https://exa mple.invalid", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid:0", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid:0443", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid:65536", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid:abc", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid,", FALSE },
-		{ "jmap_cors_origins", ",https://client.example.invalid", FALSE },
-		{ "jmap_cors_origins", "https://client.example.invalid,"
+
 	};
 	const char *error;
 	struct jmap_settings *set;

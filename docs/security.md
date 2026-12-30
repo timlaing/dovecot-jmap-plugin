@@ -40,8 +40,9 @@ for the full policy.
   hosts.
 - Browser cross-origin access is disabled by default (`jmap_cors_origins = ""`).
   The optional allowlist accepts only bounded exact lowercase HTTPS origins
-  (scheme + host + optional port); wildcards and plain HTTP are rejected at
-  config load. CORS is not an authentication mechanism: every non-preflight
+  (DNS, IPv4 or bracketed canonical IPv6 host + optional port); wildcards,
+  plain HTTP and IPv6 zone IDs are rejected at config load. CORS is not an
+  authentication mechanism: every non-preflight
   request still passes through Dovecot auth, per-account isolation and all
   existing input bounds.
 
@@ -67,7 +68,10 @@ A cross-origin browser can read responses only when the worker returns an exact
 never reflected, and `Access-Control-Allow-Origin: *` is never combined with
 `Access-Control-Allow-Credentials: true`. `Vary: Origin` is emitted on all
 responses to prevent caches from serving one origin's allowed response to
-another. Because credentialed requests are allowed for listed origins, only
+another. Early parse/timeout errors use a best-effort, exact-match scan of
+already-received `Origin` header bytes (ambiguous or unsafe input fails closed);
+the pre-read `accept()` concurrency-limit 503 carries `Vary: Origin` only.
+Because credentialed requests are allowed for listed origins, only
 trust browser origins whose JavaScript is under the same administrative control
 as the mail service, terminate HTTPS in front of the loopback listener, and
 keep `jmap_cors_origins` narrow.

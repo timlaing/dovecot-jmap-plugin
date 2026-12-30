@@ -4,11 +4,14 @@
 """Synthetic CORS allowlist tests (container-only, no real mail)."""
 
 import json
+import socket
+import time
 
 from conftest import http_request
 
 ALLOWED = "https://client.example.invalid"
 ALLOWED_PORT = "https://app.example.invalid:8443"
+ALLOWED_IPV6 = "https://[::1]:8443"
 DISALLOWED = "https://evil.example.invalid"
 
 
@@ -22,6 +25,33 @@ def _header(headers, name):
 
 def _has_cors(headers):
     return any(key.lower().startswith("access-control-") for key in headers)
+
+
+def _send_raw(port, data, pause=0.0):
+    if isinstance(data, str):
+        data = data.encode()
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
+        try:
+            sock.sendall(data)
+        except OSError:
+            pass
+        if pause > 0:
+            time.sleep(pause)
+        chunks = []
+        while True:
+            try:
+                chunk = sock.recv(65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+
+def _raw_headers(raw):
+    head = raw.split(b"\r\n\r\n", 1)[0].decode("latin-1")
+    return dict(line.split(": ", 1) for line in head.split("\r\n")[1:] if ": " in line)
 
 
 def _preflight(port, path, origin=None):
@@ -53,6 +83,7 @@ def test_preflight_allowed_origin(env):
         (18090, "/.well-known/jmap", ALLOWED),
         (18090, "/jmap/", ALLOWED),
         (18090, "/jmap/session", ALLOWED_PORT),
+        (18090, "/jmap/session", ALLOWED_IPV6),
         (18090, "/jmap/upload/acc_x/", ALLOWED),
     ):
         status, headers, _ = _preflight(port, path, origin)
@@ -86,7 +117,7 @@ def test_preflight_fail_closed(env):
 
 
 def test_allowed_origin_success_and_error_responses(env):
-    for origin in (ALLOWED, ALLOWED_PORT):
+    for origin in (ALLOWED, ALLOWED_PORT, ALLOWED_IPV6):
         # 302 well-known redirect
         status, headers, _ = http_request(
             18090,
@@ -182,3 +213,77 @@ def test_default_empty_setting_disables_cors(env):
     )
     assert status == 503
     assert not _has_cors(headers)
+
+
+def test_early_parse_errors_best_effort_cors(env):
+    # Malformed header name after an allowed Origin: pre-parse 400.
+    raw = _send_raw(
+        18090,
+        f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED}\r\nBad Name: x\r\n\r\n",
+    )
+    assert b"HTTP/1.1 400" in raw
+    headers = _raw_headers(raw)
+    assert _header(headers, "Access-Control-Allow-Origin") == ALLOWED
+    assert _header(headers, "Access-Control-Allow-Credentials") == "true"
+    assert "Origin" in (_header(headers, "Vary") or "")
+
+    # Too many headers after an allowed Origin: pre-parse 400.
+    many = "".join(f"X-Pad-{i}: v\r\n" for i in range(70))
+    raw = _send_raw(
+        18090,
+        f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED_IPV6}\r\n{many}\r\n",
+    )
+    assert b"HTTP/1.1 400" in raw
+    assert _header(_raw_headers(raw), "Access-Control-Allow-Origin") == ALLOWED_IPV6
+
+    # Oversized declared body with an allowed Origin: 413 parse bound.
+    raw = _send_raw(
+        18090,
+        f"POST /jmap/ HTTP/1.1\r\nOrigin: {ALLOWED}\r\nContent-Length: 5000\r\n\r\n",
+    )
+    assert b"HTTP/1.1 413" in raw
+    assert _header(_raw_headers(raw), "Access-Control-Allow-Origin") == ALLOWED
+
+    # Disallowed origin on the same malformed framing fails closed.
+    raw = _send_raw(
+        18090,
+        f"GET /jmap/session HTTP/1.1\r\nOrigin: {DISALLOWED}\r\nBad Name: x\r\n\r\n",
+    )
+    assert b"HTTP/1.1 400" in raw
+    assert not _has_cors(_raw_headers(raw))
+
+
+def test_early_timeout_best_effort_cors(env):
+    # Incomplete request with an allowed Origin hits the 11s idle timeout.
+    raw = _send_raw(
+        18090,
+        f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED_PORT}\r\nX-Partial: yes\r\n",
+        pause=11.0,
+    )
+    assert b"HTTP/1.1 408" in raw
+    headers = _raw_headers(raw)
+    assert _header(headers, "Access-Control-Allow-Origin") == ALLOWED_PORT
+    assert _header(headers, "Access-Control-Allow-Credentials") == "true"
+
+
+def test_accept_limit_503_doc_exception(env):
+    # accept() writes the concurrency-limit 503 before reading any request
+    # bytes; per documentation it carries Vary: Origin only.
+    sockets = []
+    try:
+        for _ in range(70):
+            sock = socket.create_connection(("127.0.0.1", 18090), timeout=5)
+            sock.sendall((f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED}\r\n").encode())
+            sockets.append(sock)
+        time.sleep(0.3)
+        raw = _send_raw(
+            18090,
+            f"GET /jmap/session HTTP/1.1\r\nOrigin: {ALLOWED}\r\nConnection: close\r\n\r\n",
+        )
+        assert b"HTTP/1.1 503" in raw
+        headers = _raw_headers(raw)
+        assert "Origin" in (_header(headers, "Vary") or "")
+        assert not _has_cors(headers)
+    finally:
+        for sock in sockets:
+            sock.close()

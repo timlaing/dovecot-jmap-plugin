@@ -171,7 +171,8 @@ class JmapEnv:
         self.disabled_conf = os.path.join(self.root, "dovecot-disabled.conf")
         self.cors_disabled_conf = os.path.join(self.root, "dovecot-cors-disabled.conf")
         cors = (
-            "jmap_cors_origins = https://client.example.invalid, https://app.example.invalid:8443"
+            "jmap_cors_origins = https://client.example.invalid, "
+            "https://app.example.invalid:8443, https://[::1]:8443"
         )
         with open(self.conf, "w") as out:
             out.write(DOVECOT_CONF.format(root=self.root, enabled="yes", port=18090, cors=cors))

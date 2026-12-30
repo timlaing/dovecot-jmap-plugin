@@ -14,6 +14,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static bool jmap_line_is_safe(const char *line, size_t len)
 {
@@ -244,6 +245,63 @@ bool jmap_cors_preflight_target(const char *target, const char *url_prefix)
 		return TRUE;
 	prefix_len = strlen(url_prefix);
 	return strncmp(path, url_prefix, prefix_len) == 0;
+}
+
+bool jmap_http_extract_allowed_origin(const char *data, size_t size,
+				      const char *cors_origins,
+				      const char **origin_r)
+{
+	static const char name[] = "Origin:";
+	size_t pos = 0, lines = 0, limit;
+	bool found = FALSE;
+
+	*origin_r = NULL;
+	if (cors_origins == NULL || cors_origins[0] == '\0' || data == NULL)
+		return FALSE;
+	limit = size < 65536U ? size : 65536U;
+	while (pos < limit && lines <= JMAP_HTTP_MAX_HEADERS + 1) {
+		const char *line = data + pos;
+		const char *nl = memchr(line, '\n', limit - pos);
+		size_t len = nl == NULL ? limit - pos : (size_t)(nl - line);
+		size_t value_start, value_len;
+
+		if (len > 0 && line[len - 1] == '\r')
+			len--;
+		if (len == 0)
+			break; /* end of header block */
+		if (!jmap_line_is_safe(line, len)) {
+			*origin_r = NULL;
+			return FALSE;
+		}
+		lines++;
+		if (len >= sizeof(name) - 1 &&
+		    strncasecmp(line, name, sizeof(name) - 1) == 0) {
+			const char *origin;
+
+			if (found) {
+				*origin_r = NULL;
+				return FALSE; /* ambiguous Origin headers */
+			}
+			value_start = sizeof(name) - 1;
+			while (value_start < len && (line[value_start] == ' ' ||
+						    line[value_start] == '\t'))
+				value_start++;
+			value_len = len - value_start;
+			while (value_len > 0 &&
+			       (line[value_start + value_len - 1] == ' ' ||
+				line[value_start + value_len - 1] == '\t'))
+				value_len--;
+			origin = t_strndup(line + value_start, value_len);
+			if (jmap_cors_origin_allowed(cors_origins, origin)) {
+				*origin_r = origin;
+				found = TRUE;
+			}
+		}
+		if (nl == NULL)
+			break;
+		pos = (size_t)(nl - data) + 1;
+	}
+	return found;
 }
 
 void jmap_http_write_response(struct ostream *output, unsigned int status,
