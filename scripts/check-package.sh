@@ -118,10 +118,9 @@ assert_unit_disabled() {
     die 'systemd unit remained enabled'
   fi
   [[ ! -e "$WANTS" ]] || die 'unit wants symlink still present'
-  if [[ "$systemd_running" -eq 1 ]]; then
-    if systemctl is-enabled --quiet dovecot-jmap-http.service; then
-      die 'systemctl reports unit still enabled'
-    fi
+  if [[ "$systemd_running" -eq 1 ]] && \
+     systemctl is-enabled --quiet dovecot-jmap-http.service; then
+    die 'systemctl reports unit still enabled'
   fi
 }
 

@@ -14,10 +14,9 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     openssl \
     systemd \
     systemd-sysv \
-  && rm -rf /var/lib/apt/lists/*
-
-# Allow systemd service actions inside the privileged disposable test container.
-RUN printf '#!/bin/sh\nexit 0\n' > /usr/sbin/policy-rc.d \
+  && rm -rf /var/lib/apt/lists/* \
+  # Allow systemd service actions inside the privileged disposable test container.
+  && printf '#!/bin/sh\nexit 0\n' > /usr/sbin/policy-rc.d \
   && chmod 0755 /usr/sbin/policy-rc.d \
   && systemctl set-default multi-user.target
 
