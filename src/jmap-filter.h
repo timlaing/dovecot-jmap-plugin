@@ -45,8 +45,12 @@ struct jmap_filter_node {
 	enum jmap_compare_op op;
 	const char *field;
 	const char *value;
+	const char *rfc_field;
+	const char *rfc_value;
+	const char *rfc_value2;
 	ARRAY_TYPE(const_string) values;
 	bool bool_value;
+	bool rfc_bool;
 	struct jmap_filter_node *left, *right;
 };
 
@@ -63,6 +67,10 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 bool jmap_filter_eval_email(const struct jmap_filter_node *node,
 			    const struct jmap_email_record *rec,
 			    const ARRAY_TYPE(jmap_mailbox_record) *mailboxes);
+bool jmap_filter_eval_email_all(const struct jmap_filter_node *node,
+				const struct jmap_email_record *rec,
+				const ARRAY_TYPE(jmap_mailbox_record) *mailboxes,
+				const ARRAY_TYPE(jmap_email_record) *all_records);
 bool jmap_filter_eval_mailbox(const struct jmap_filter_node *node,
 			      const struct jmap_mailbox_record *rec);
 

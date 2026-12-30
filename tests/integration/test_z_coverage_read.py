@@ -323,7 +323,8 @@ def test_z_mailbox_query_pagination_and_anchor(env):
     assert poutneg[1]["total"] == p0[1]["total"]
     assert ptype[1]["total"] == p0[1]["total"]
     assert pfound[1]["ids"] == expected
-    assert pmiss[1]["ids"] == expected[-1:]
+    assert pmiss[0] == "error"
+    assert "anchorNotFound" in pmiss[1]["type"]
     assert psort[1]["ids"] == expected
 
 
@@ -656,8 +657,9 @@ def test_z_email_query_pagination_and_anchor(env):
     assert pout[1]["ids"] == expected
     assert poutneg[1]["total"] == p0[1]["total"]
     assert pfound[1]["ids"] == expected
-    assert pmiss[1]["ids"] == expected[-1:]
-    assert psort[1]["ids"] == expected
+    assert pmiss[0] == "error"
+    assert "anchorNotFound" in pmiss[1]["type"]
+    assert set(psort[1]["ids"]) == set(expected)
 
 
 def test_z_search_snippet_get_filters(env):

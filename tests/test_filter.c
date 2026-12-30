@@ -49,6 +49,15 @@ int main(void)
 	email.received_at = 1766923200;
 	email.has_attachment = TRUE;
 	p_array_init(&email.keywords, pool, 2);
+	p_array_init(&email.mailbox_ids, pool, 2);
+	p_array_init(&email.header_names, pool, 8);
+	p_array_init(&email.header_values, pool, 8);
+	{
+		const char *hname = "Subject";
+		const char *hval = "Synthetic fixture message";
+		array_append(&email.header_names, &hname, 1);
+		array_append(&email.header_values, &hval, 1);
+	}
 	{
 		const char *kw = "$seen";
 		array_append(&email.keywords, &kw, 1);
@@ -272,6 +281,132 @@ int main(void)
 	    !jmap_filter_eval_email(root, &email, NULL)) {
 		fprintf(stderr, "combined filter constraints failed\n");
 		return 1;
+	}
+	/* RFC 8621 shorthand condition forms. */
+	if (!parse_filter(pool, "{\"minSize\":100,\"maxSize\":200,"
+		"\"hasKeyword\":\"$seen\",\"hasAttachment\":true,"
+		"\"text\":\"Synthetic body\",\"header\":[\"Subject\",\"Fixture\"]}",
+		&root) || !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"before\":\"2020-01-01T00:00:00Z\"}",
+		&root) || jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"after\":\"2020-01-01T00:00:00Z\"}",
+		&root) || !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"hasAttachment\":false}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"notKeyword\":\"$seen\"}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"header\":[\"X-Missing\"]}", &root) ||
+	    jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "RFC 8621 shorthand conditions failed\n");
+		return 1;
+	}
+	{
+		const char *kw = "$flagged";
+		array_append(&email.keywords, &kw, 1);
+		if (!parse_filter(pool,
+			"{\"operator\":\"AND\",\"conditions\":["
+			"{\"hasKeyword\":\"$flagged\"},{\"subject\":\"Fixture\"}]}",
+			&root) || !jmap_filter_eval_email(root, &email, NULL) ||
+		    !parse_filter(pool,
+			"{\"and\":[{\"hasKeyword\":\"$flagged\"},"
+			"{\"notKeyword\":\"$seen\"}]}", &root) ||
+		    jmap_filter_eval_email(root, &email, NULL) ||
+		    !parse_filter(pool,
+			"{\"not\":[{\"hasKeyword\":\"$seen\"}]}", &root) ||
+		    jmap_filter_eval_email(root, &email, NULL)) {
+			fprintf(stderr, "RFC 8621 operator forms failed\n");
+			return 1;
+		}
+		array_delete(&email.keywords,
+			     array_count(&email.keywords) - 1, 1);
+	}
+	email.cc = "Carol <carol@example.invalid>";
+	email.body_value = "Synthetic body for container-only tests.";
+	if (!parse_filter(pool, "{\"from\":\"synthetic\"}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"to\":\"alice\"}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"cc\":\"Carol\"}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool, "{\"body\":\"container\"}", &root) ||
+	    !jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "header/body RFC shorthand filters failed\n");
+		return 1;
+	}
+	if (!parse_filter(pool,
+		"{\"and\":[{\"hasKeyword\":\"$seen\"},{\"minSize\":100}]}",
+		&root) || !jmap_filter_eval_email(root, &email, NULL) ||
+	    !parse_filter(pool,
+		"{\"or\":[{\"subject\":\"nope\"},{\"subject\":\"Fixture\"}]}",
+		&root) || !jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "shorthand AND/OR operator filters failed\n");
+		return 1;
+	}
+	/* Mailbox shorthand and thread-wide keyword conditions. */
+	{
+		struct jmap_mailbox_record mbox;
+		struct jmap_email_record other;
+		ARRAY_TYPE(jmap_email_record) all;
+		const char *kw;
+
+		email.thread_id = "th_test";
+		memset(&mbox, 0, sizeof(mbox));
+		mbox.name = "INBOX";
+		mbox.role = "inbox";
+		mbox.is_subscribed = TRUE;
+		if (!parse_filter(pool,
+			"{\"role\":\"inbox\",\"name\":\"INBOX\","
+			"\"parentId\":null,\"hasAnyRole\":true,"
+			"\"isSubscribed\":true}", &root) ||
+		    !jmap_filter_eval_mailbox(root, &mbox) ||
+		    !parse_filter(pool, "{\"role\":\"archive\"}", &root) ||
+		    jmap_filter_eval_mailbox(root, &mbox)) {
+			fprintf(stderr, "mailbox shorthand filters failed\n");
+			return 1;
+		}
+		memset(&other, 0, sizeof(other));
+		other.thread_id = "th_test";
+		p_array_init(&other.keywords, pool, 2);
+		kw = "$answered";
+		array_append(&other.keywords, &kw, 1);
+		p_array_init(&all, pool, 2);
+		array_append(&all, &email, 1);
+		array_append(&all, &other, 1);
+		if (!parse_filter(pool,
+			"{\"someInThreadHaveKeyword\":\"$answered\"}",
+			&root) ||
+		    !jmap_filter_eval_email_all(root, &email, NULL, &all) ||
+		    !parse_filter(pool,
+			"{\"noneInThreadHaveKeyword\":\"$answered\"}",
+			&root) ||
+		    jmap_filter_eval_email_all(root, &email, NULL, &all)) {
+			fprintf(stderr, "thread keyword filters failed\n");
+			return 1;
+		}
+	}
+	/* Malformed RFC 8621 shorthand filters fail closed. */
+	{
+		static const char *const bad[] = {
+			"{\"and\":{}}",
+			"{\"and\":[{\"subject\":\"a\"},{\"subject\":\"b\"},"
+			"{\"subject\":\"c\"}]}",
+			"{\"header\":[]}",
+			"{\"header\":[\"Subject\",\"a\",\"b\"]}",
+			"{\"header\":[7]}",
+			"{\"minSize\":\"100\"}",
+			"{\"hasAttachment\":\"true\"}",
+			"{\"before\":\"not-a-date\"}",
+			"{\"inMailboxOtherThan\":[7]}",
+			"{\"unknownKey\":\"x\"}",
+			NULL
+		};
+		for (unsigned int i = 0; bad[i] != NULL; i++) {
+			if (parse_filter(pool, bad[i], &root)) {
+				fprintf(stderr, "bad RFC filter %u accepted: %s\n",
+					i, bad[i]);
+				return 1;
+			}
+		}
 	}
 	pool_unref(&pool);
 	printf("RFC 8621 filter AST, comparators and bounds OK\n");

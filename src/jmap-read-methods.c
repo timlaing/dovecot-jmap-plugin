@@ -67,7 +67,7 @@ static int jmap_arg_int(const struct json_tree_node *args,
 	return (int)val;
 }
 
-static const char *jmap_email_state(pool_t pool, const char *state_dir,
+const char *jmap_email_state(pool_t pool, const char *state_dir,
 				    const char *account_id,
 				    const ARRAY_TYPE(jmap_email_record) *records,
 				    ARRAY_TYPE(const_string) *ids_r)
@@ -133,27 +133,32 @@ static void jmap_changes_common(struct json_tree_node *responses ATTR_UNUSED,
 			       max_changes, &has_more);
 }
 
-static void jmap_add_pagination(struct json_tree_node *args,
+static bool jmap_add_pagination(struct json_tree_node *args,
 				const char *const *ids, unsigned int count,
 				const struct json_tree_node *query_args)
 {
 	int position = jmap_arg_int(query_args, "position", 0);
+	int anchor_offset = jmap_arg_int(query_args, "anchorOffset", 0);
 	unsigned int limit = jmap_arg_uint(query_args, "limit", 64);
 	const char *anchor = jmap_arg_str(query_args, "anchor");
-	struct json_tree_node *result = json_tree_node_add_array(args, "ids");
+	struct json_tree_node *result;
 	unsigned int start, end, i;
 
-	if (limit > JMAP_MAX_QUERY_LIMIT)
-		limit = JMAP_MAX_QUERY_LIMIT;
 	if (anchor != NULL) {
-		position = -1;
+		bool found = FALSE;
 		for (i = 0; i < count; i++) {
 			if (strcmp(ids[i], anchor) == 0) {
-				position = (int)i;
+				position = (int)i + anchor_offset;
+				found = TRUE;
 				break;
 			}
 		}
+		if (!found)
+			return FALSE;
 	}
+	result = json_tree_node_add_array(args, "ids");
+	if (limit > JMAP_MAX_QUERY_LIMIT)
+		limit = JMAP_MAX_QUERY_LIMIT;
 	if (position < 0) {
 		int from_end = count == 0 ? 0 : (int)count + position;
 		start = from_end < 0 ? 0 : (unsigned int)from_end;
@@ -165,6 +170,7 @@ static void jmap_add_pagination(struct json_tree_node *args,
 	for (i = start; i < end; i++)
 		(void)json_tree_node_add_string(result, NULL, ids[i]);
 	(void)json_tree_node_add_number_int(args, "total", count);
+	return TRUE;
 }
 
 static int jmap_str_cmp_rev(const char *const *a, const char *const *b)
@@ -290,8 +296,11 @@ void jmap_mailbox_query_handler(const struct jmap_dispatch_ctx *ctx,
 	count = array_count(&ids);
 	array_sort(&ids, jmap_str_cmp_rev);
 	(void)json_tree_node_add_string(response_args, "state", state);
-	jmap_add_pagination(response_args,
-		count == 0 ? NULL : array_front(&ids), count, args);
+	if (!jmap_add_pagination(response_args,
+		count == 0 ? NULL : array_front(&ids), count, args)) {
+		jmap_set_method_error(response_args, JMAP_ERROR_ANCHOR_NOT_FOUND,
+			"anchor not found in query results", call_id);
+	}
 }
 
 void jmap_mailbox_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
@@ -383,6 +392,115 @@ void jmap_email_changes_handler(const struct jmap_dispatch_ctx *ctx,
 			    jmap_arg_uint(args, "maxChanges", JMAP_MAX_CHANGES));
 }
 
+static struct jmap_email_sort_ctx {
+	const struct jmap_email_record *records;
+	unsigned int count;
+	const struct json_tree_node *sort;
+} jmap_email_sort_ctx;
+
+static const struct jmap_email_record *
+jmap_email_record_by_id(const char *id)
+{
+	unsigned int i;
+
+	for (i = 0; i < jmap_email_sort_ctx.count; i++) {
+		const struct jmap_email_record *rec =
+			jmap_email_sort_ctx.records + i;
+		if (strcmp(rec->id, id) == 0)
+			return rec;
+	}
+	return NULL;
+}
+
+static bool jmap_has_keyword(const struct jmap_email_record *rec,
+			     const char *kw)
+{
+	const char *const *keywords;
+	unsigned int i, count = array_count(&rec->keywords);
+
+	keywords = array_get(&rec->keywords, &count);
+	for (i = 0; i < count; i++) {
+		if (strcmp(keywords[i], kw) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static int jmap_email_prop_cmp(const struct jmap_email_record *a,
+			       const struct jmap_email_record *b,
+			       const char *prop, const char *value)
+{
+	if (strcmp(prop, "receivedAt") == 0 || strcmp(prop, "sentAt") == 0)
+		return a->received_at < b->received_at ? -1 :
+			(a->received_at > b->received_at ? 1 : 0);
+	if (strcmp(prop, "size") == 0)
+		return a->size < b->size ? -1 : (a->size > b->size ? 1 : 0);
+	if (strcmp(prop, "hasAttachment") == 0)
+		return (int)a->has_attachment - (int)b->has_attachment;
+	if (strcmp(prop, "hasKeyword") == 0 && value != NULL)
+		return (int)jmap_has_keyword(a, value) -
+			(int)jmap_has_keyword(b, value);
+	if (strcmp(prop, "subject") == 0)
+		return strcasecmp(a->subject == NULL ? "" : a->subject,
+				  b->subject == NULL ? "" : b->subject);
+	if (strcmp(prop, "from") == 0)
+		return strcasecmp(a->from == NULL ? "" : a->from,
+				  b->from == NULL ? "" : b->from);
+	if (strcmp(prop, "to") == 0)
+		return strcasecmp(a->to == NULL ? "" : a->to,
+				  b->to == NULL ? "" : b->to);
+	if (strcmp(prop, "id") == 0)
+		return strcmp(a->id, b->id);
+	return 0;
+}
+
+static int jmap_email_sort_cmp(const void *p1, const void *p2)
+{
+	const char *id1 = *(const char *const *)p1;
+	const char *id2 = *(const char *const *)p2;
+	const struct jmap_email_record *a = jmap_email_record_by_id(id1);
+	const struct jmap_email_record *b = jmap_email_record_by_id(id2);
+	struct json_tree_node *child;
+
+	if (a == NULL || b == NULL || jmap_email_sort_ctx.sort == NULL)
+		return -strcmp(id1, id2);
+	for (child = json_tree_node_get_child(jmap_email_sort_ctx.sort);
+	     child != NULL; child = json_tree_node_get_next(child)) {
+		const char *prop = jmap_arg_str(child, "property");
+		const char *value = jmap_arg_str(child, "value");
+		bool ascending = json_tree_node_get_type(
+			jmap_json_member(child, "isAscending")) == JSON_TYPE_TRUE;
+		int cmp;
+
+		if (prop == NULL)
+			continue;
+		cmp = jmap_email_prop_cmp(a, b, prop, value);
+		if (cmp != 0)
+			return ascending ? cmp : -cmp;
+	}
+	return -strcmp(id1, id2);
+}
+
+static void jmap_email_sort_ids(const struct jmap_email_record *records,
+				unsigned int rec_count,
+				const struct json_tree_node *sort,
+				ARRAY_TYPE(const_string) *ids)
+{
+	unsigned int count = array_count(ids);
+
+	if (sort == NULL || !json_tree_node_is_array(sort) ||
+	    json_tree_node_get_child_count(sort) == 0 || count == 0) {
+		array_sort(ids, jmap_str_cmp_rev);
+		return;
+	}
+	memset(&jmap_email_sort_ctx, 0, sizeof(jmap_email_sort_ctx));
+	jmap_email_sort_ctx.records = records;
+	jmap_email_sort_ctx.count = rec_count;
+	jmap_email_sort_ctx.sort = sort;
+	qsort(array_get_modifiable(ids, &count), count, sizeof(const char *),
+	      jmap_email_sort_cmp);
+}
+
 void jmap_email_query_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args,
 	struct json_tree_node *response_args,
@@ -424,8 +542,9 @@ void jmap_email_query_handler(const struct jmap_dispatch_ctx *ctx,
 			}
 			p_array_init(&filtered, pool_datastack_create(), count);
 			for (i = 0; i < count; i++) {
-				if (jmap_filter_eval_email(filter,
-					array_idx(&records, i), &mailboxes)) {
+				if (jmap_filter_eval_email_all(filter,
+					array_idx(&records, i), &mailboxes,
+					&records)) {
 					const struct jmap_email_record *r =
 						array_idx(&records, i);
 					const char *id = r->id;
@@ -436,10 +555,15 @@ void jmap_email_query_handler(const struct jmap_dispatch_ctx *ctx,
 		}
 	}
 	count = array_count(&ids);
-	array_sort(&ids, jmap_str_cmp_rev);
+	jmap_email_sort_ids(array_count(&records) == 0 ? NULL :
+		array_front(&records), array_count(&records),
+		jmap_json_member(args, "sort"), &ids);
 	(void)json_tree_node_add_string(response_args, "state", state);
-	jmap_add_pagination(response_args,
-		count == 0 ? NULL : array_front(&ids), count, args);
+	if (!jmap_add_pagination(response_args,
+		count == 0 ? NULL : array_front(&ids), count, args)) {
+		jmap_set_method_error(response_args, JMAP_ERROR_ANCHOR_NOT_FOUND,
+			"anchor not found in query results", call_id);
+	}
 }
 
 void jmap_email_query_changes_handler(const struct jmap_dispatch_ctx *ctx,
