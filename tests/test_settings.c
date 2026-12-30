@@ -55,7 +55,8 @@ static int test_defaults(void)
 	    s->jmap_max_calls_per_request != 64 ||
 	    s->jmap_max_concurrent_requests != 16 ||
 	    strcmp(s->jmap_listen, "127.0.0.1") != 0 ||
-	    s->jmap_port != 8080 || !s->jmap_audit_log) {
+	    s->jmap_port != 8080 || s->jmap_unix_socket == NULL ||
+	    s->jmap_unix_socket[0] != '\0' || !s->jmap_audit_log) {
 		fprintf(stderr, "unexpected default settings\n");
 		return 1;
 	}
@@ -68,7 +69,8 @@ static int test_length_limits(void)
 {
 	string_t *value = t_str_new(1024);
 	static const char *const keys[] = {
-		"jmap_url_prefix", "jmap_auth_socket", "jmap_submission_sink", NULL
+		"jmap_url_prefix", "jmap_auth_socket", "jmap_unix_socket",
+		"jmap_submission_sink", NULL
 	};
 	unsigned int i;
 
@@ -89,6 +91,72 @@ static int test_length_limits(void)
 			return 1;
 		}
 	}
+	return 0;
+}
+
+static int test_unix_socket_check(void)
+{
+	pool_t pool = pool_alloconly_create("jmap unix socket check", 4096);
+	struct setting_parser_context *ctx;
+	struct jmap_settings *s;
+	const char *error = NULL;
+	static const char *const invalid[] = {
+		"run/dovecot/jmap.sock",
+		"/run/dovecot/jmap.sock/",
+		"/run/dovecot/jmap\nsock",
+		"/run/dovecot/jmap\tsock",
+		"/run/dovecot/jmap\x7fsock",
+		NULL
+	};
+	char path[600];
+	unsigned int i;
+
+	ctx = settings_parser_init(pool, &jmap_setting_parser_info, 0);
+	if (!settings_parser_check(ctx, pool, NULL, &error)) {
+		fprintf(stderr, "defaults rejected: %s\n", error);
+		settings_parser_unref(&ctx);
+		pool_unref(&pool);
+		return 1;
+	}
+	s = settings_parser_get_set(ctx);
+
+	for (i = 0; invalid[i] != NULL; i++) {
+		struct jmap_settings copy = *s;
+		copy.jmap_unix_socket = invalid[i];
+		if (jmap_settings_check(&copy, pool, &error)) {
+			fprintf(stderr, "jmap_settings_check accepted invalid '%s'\n",
+				invalid[i]);
+			settings_parser_unref(&ctx);
+			pool_unref(&pool);
+			return 1;
+		}
+	}
+
+	memset(path, 'a', sizeof(path));
+	path[0] = '/';
+	{
+		struct jmap_settings copy = *s;
+		path[511] = '\0';
+		copy.jmap_unix_socket = path;
+		if (!jmap_settings_check(&copy, pool, &error)) {
+			fprintf(stderr, "512-byte jmap_unix_socket rejected: %s\n",
+				error == NULL ? "" : error);
+			settings_parser_unref(&ctx);
+			pool_unref(&pool);
+			return 1;
+		}
+		path[511] = 'b';
+		path[512] = 'b';
+		path[513] = '\0';
+		if (jmap_settings_check(&copy, pool, &error)) {
+			fprintf(stderr, "513-byte jmap_unix_socket accepted\n");
+			settings_parser_unref(&ctx);
+			pool_unref(&pool);
+			return 1;
+		}
+	}
+	settings_parser_unref(&ctx);
+	pool_unref(&pool);
 	return 0;
 }
 
@@ -122,6 +190,11 @@ int main(void)
 		{ "jmap_listen", "127.0.0.1", TRUE },
 		{ "jmap_listen", "", FALSE },
 		{ "jmap_port", "0", FALSE },
+		{ "jmap_unix_socket", "", TRUE },
+		{ "jmap_unix_socket", "/run/dovecot/jmap.sock", TRUE },
+		{ "jmap_unix_socket", "run/dovecot/jmap.sock", FALSE },
+		{ "jmap_unix_socket", "/run/dovecot/jmap.sock/", FALSE },
+		{ "jmap_unix_socket", "/run/dovecot/jmap\nsock", FALSE },
 		{ "jmap_auth_socket", "/run/dovecot/auth-client", TRUE },
 		{ "jmap_url_prefix", "/jmap/?x=1/", FALSE },
 		{ "jmap_url_prefix", "/jmap/#x/", FALSE },
@@ -131,7 +204,8 @@ int main(void)
 	struct jmap_settings *set;
 	unsigned int i;
 
-	if (test_defaults() != 0 || test_length_limits() != 0)
+	if (test_defaults() != 0 || test_length_limits() != 0 ||
+	    test_unix_socket_check() != 0)
 		return 1;
 
 	for (i = 0; i < N_ELEMENTS(cases); i++) {

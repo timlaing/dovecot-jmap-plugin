@@ -24,7 +24,9 @@
 #include "jmap-settings.h"
 #include "jmap-worker.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -517,7 +519,11 @@ static void accept_connections(void *context ATTR_UNUSED)
 	pool_t pool;
 
 	for (;;) {
-		fd = net_accept(worker.listen_fd, &addr, &port);
+		bool is_unix = worker.settings->jmap_unix_socket[0] != '\0';
+
+		fd = net_accept(worker.listen_fd,
+				is_unix ? NULL : &addr,
+				is_unix ? NULL : &port);
 		if (fd < 0) {
 			if (NET_ACCEPT_ENOCONN(errno))
 				break;
@@ -566,6 +572,18 @@ static void accept_connections(void *context ATTR_UNUSED)
 	}
 }
 
+/* Socket file permissions are the local access control in Unix-socket mode:
+   only the owner and members of the dovecot group may reach the proxy. */
+static void unix_socket_set_permissions(const char *path)
+{
+	struct group *gr = getgrnam("dovecot");
+
+	if (gr != NULL && chown(path, (uid_t)-1, gr->gr_gid) < 0)
+		i_fatal("chown(%s): %m", path);
+	if (chmod(path, 0660) < 0)
+		i_fatal("chmod(%s): %m", path);
+}
+
 static const char *get_auth_socket_path(void)
 {
 	const char *path;
@@ -605,8 +623,8 @@ static void settings_init(void)
 int main(int argc, char **argv)
 {
 	struct ip_addr ip;
-	in_port_t port;
-	const char *auth_socket;
+	in_port_t port = 0;
+	const char *auth_socket, *unix_socket, *listen_desc;
 	int c;
 
 	/* A client that keeps writing after we reject and close its connection
@@ -637,37 +655,51 @@ int main(int argc, char **argv)
 		worker.settings->jmap_io_timeout_msecs);
 	auth_client_connect(worker.auth);
 
-	{
-		const char *listen = worker.settings->jmap_listen;
-		bool loopback = strcmp(listen, "127.0.0.1") == 0 ||
-			strcmp(listen, "::1") == 0;
-		if (!loopback && !worker.settings->jmap_allow_plain_auth)
-			i_fatal("plain HTTP Basic credentials require a loopback "
-				"listener or explicit jmap_allow_plain_auth behind TLS");
-	}
 	worker.storage_ctx = mail_storage_service_init(worker.service,
 		MAIL_STORAGE_SERVICE_FLAG_USERDB_LOOKUP);
 
-	if (net_addr2ip(worker.settings->jmap_listen, &ip) != 0)
-		i_fatal("invalid jmap_listen address: '%s'",
-			worker.settings->jmap_listen);
-	port = worker.settings->jmap_port;
-	worker.listen_fd = net_listen(&ip, &port, 64);
-	if (worker.listen_fd < 0)
-		i_fatal("net_listen(%s:%u) failed: %m",
-			worker.settings->jmap_listen, port);
-	net_set_nonblock(worker.listen_fd, TRUE);
+	unix_socket = worker.settings->jmap_unix_socket;
+	if (unix_socket[0] != '\0') {
+		/* Socket permissions are the local access control, so the TCP
+		   loopback / jmap_allow_plain_auth gate does not apply. */
+		worker.listen_fd = net_listen_unix_unlink_stale(unix_socket, 64);
+		if (worker.listen_fd < 0)
+			i_fatal("net_listen_unix_unlink_stale(%s) failed: %m",
+				unix_socket);
+		unix_socket_set_permissions(unix_socket);
+		net_set_nonblock(worker.listen_fd, TRUE);
+		listen_desc = t_strconcat("unix:", unix_socket, NULL);
+	} else {
+		const char *listen = worker.settings->jmap_listen;
+		bool loopback = strcmp(listen, "127.0.0.1") == 0 ||
+			strcmp(listen, "::1") == 0;
+
+		if (!loopback && !worker.settings->jmap_allow_plain_auth)
+			i_fatal("plain HTTP Basic credentials require a loopback "
+				"listener or explicit jmap_allow_plain_auth behind TLS");
+		if (net_addr2ip(listen, &ip) != 0)
+			i_fatal("invalid jmap_listen address: '%s'", listen);
+		port = worker.settings->jmap_port;
+		worker.listen_fd = net_listen(&ip, &port, 64);
+		if (worker.listen_fd < 0)
+			i_fatal("net_listen(%s:%u) failed: %m", listen, port);
+		net_set_nonblock(worker.listen_fd, TRUE);
+		listen_desc = t_strdup_printf("%s:%u", listen, port);
+	}
 	worker.listen_io = io_add(worker.listen_fd, IO_READ,
 				  accept_connections, NULL);
 
-	i_info("dovecot-jmap-http listening on %s:%u (enabled=%s, auth=%s)",
-	       worker.settings->jmap_listen, port,
-	       worker.settings->jmap_enabled ? "yes" : "no", auth_socket);
+	i_info("dovecot-jmap-http listening on %s (enabled=%s, auth=%s)",
+	       listen_desc, worker.settings->jmap_enabled ? "yes" : "no",
+	       auth_socket);
 	io_loop_run(current_ioloop);
 
 	io_remove(&worker.listen_io);
 	if (close(worker.listen_fd) < 0)
 		i_error("close(listener): %m");
+	if (unix_socket[0] != '\0' && unlink(unix_socket) < 0 &&
+	    errno != ENOENT)
+		i_error("unlink(%s): %m", unix_socket);
 	mail_storage_service_deinit(&worker.storage_ctx);
 	auth_client_deinit(&worker.auth);
 	child_wait_deinit();

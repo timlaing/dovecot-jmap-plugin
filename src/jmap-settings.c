@@ -18,6 +18,7 @@ static const struct jmap_settings jmap_default_settings = {
 	.jmap_auth_socket = "",
 	.jmap_listen = JMAP_DEFAULT_LISTEN,
 	.jmap_port = JMAP_DEFAULT_PORT,
+	.jmap_unix_socket = "",
 	.jmap_submission_sink = "",
 	.jmap_io_timeout_msecs = JMAP_DEFAULT_IO_TIMEOUT_MSECS,
 	.jmap_audit_log = TRUE,
@@ -75,6 +76,29 @@ bool jmap_settings_check(void *set, pool_t pool ATTR_UNUSED,
 		*error_r = "jmap_port must be non-zero";
 		return FALSE;
 	}
+	if (s->jmap_unix_socket != NULL && s->jmap_unix_socket[0] != '\0') {
+		size_t len = strlen(s->jmap_unix_socket);
+		size_t i;
+
+		if (s->jmap_unix_socket[0] != '/' ||
+		    s->jmap_unix_socket[len - 1] == '/') {
+			*error_r = "jmap_unix_socket must be an absolute path "
+				"without a trailing '/'";
+			return FALSE;
+		}
+		if (len > 512) {
+			*error_r = "jmap_unix_socket is too long (maximum 512 bytes)";
+			return FALSE;
+		}
+		for (i = 0; i < len; i++) {
+			unsigned char c = (unsigned char)s->jmap_unix_socket[i];
+			if (c < 32 || c == 127) {
+				*error_r = "jmap_unix_socket must not contain "
+					"control characters";
+				return FALSE;
+			}
+		}
+	}
 	if (s->jmap_auth_socket != NULL && strlen(s->jmap_auth_socket) > 512) {
 		*error_r = "jmap_auth_socket is too long (maximum 512 bytes)";
 		return FALSE;
@@ -98,6 +122,7 @@ static const struct setting_define jmap_setting_defines[] = {
 	DEF(STR("jmap_auth_socket", jmap_auth_socket, struct jmap_settings)),
 	DEF(STR("jmap_listen", jmap_listen, struct jmap_settings)),
 	DEF(IN_PORT("jmap_port", jmap_port, struct jmap_settings)),
+	DEF(STR("jmap_unix_socket", jmap_unix_socket, struct jmap_settings)),
 	DEF(STR("jmap_submission_sink", jmap_submission_sink, struct jmap_settings)),
 	DEF(UINT("jmap_io_timeout_msecs", jmap_io_timeout_msecs, struct jmap_settings)),
 	DEF(BOOL("jmap_audit_log", jmap_audit_log, struct jmap_settings)),

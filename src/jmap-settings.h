@@ -43,6 +43,7 @@ struct jmap_settings {
 	const char *jmap_auth_socket;
 	const char *jmap_listen;
 	in_port_t jmap_port;
+	const char *jmap_unix_socket;
 	const char *jmap_submission_sink;
 	unsigned int jmap_io_timeout_msecs;
 	bool jmap_audit_log;
