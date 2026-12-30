@@ -2,6 +2,7 @@ FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install --yes --no-install-recommends \
+    apache2 \
     build-essential \
     ca-certificates \
     cmake \

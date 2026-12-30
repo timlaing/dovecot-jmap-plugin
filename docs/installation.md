@@ -42,3 +42,19 @@ loopback).
 Use the [development container](development/testing.md) for all build and test
 work. Configure the listener, TLS termination and authentication before setting
 `jmap_enabled = yes` in `/etc/dovecot/conf.d/95-jmap.conf`.
+
+## Local Unix socket proxy setup
+
+To avoid a TCP listener on the same host, set
+`jmap_unix_socket = /run/dovecot/jmap.sock` in `95-jmap.conf` and add the
+Apache/nginx proxy user to `jmap_unix_socket_group` (default `dovecot`) so it
+can use the `0660` socket. The named group must exist and the worker must be
+able to set it (`CAP_CHOWN` or membership); otherwise the worker refuses to
+start. Terminate TLS at the proxy and forward both `/.well-known/jmap` and
+`/jmap/` to the Unix upstream, e.g. Apache
+`ProxyPass "/.well-known/jmap" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/.well-known/jmap"`
+and `ProxyPass "/jmap/" "unix:/run/dovecot/jmap.sock|http://127.0.0.1/jmap/"`, or
+nginx `location = /.well-known/jmap { proxy_pass http://unix:/run/dovecot/jmap.sock; }`
+and `location /jmap/ { proxy_pass http://unix:/run/dovecot/jmap.sock:/jmap/; }`.
+Leaving `jmap_unix_socket` empty keeps the default TCP listener
+(`jmap_listen = 127.0.0.1`, `jmap_port = 8080`).

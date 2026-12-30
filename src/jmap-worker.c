@@ -24,7 +24,9 @@
 #include "jmap-settings.h"
 #include "jmap-worker.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +66,8 @@ static struct {
 	struct auth_client *auth;
 	struct mail_storage_service_ctx *storage_ctx;
 	int listen_fd;
+	dev_t listen_dev;
+	ino_t listen_ino;
 	struct io *listen_io;
 	struct jmap_conn *conns;
 	unsigned int conn_count;
@@ -517,7 +521,11 @@ static void accept_connections(void *context ATTR_UNUSED)
 	pool_t pool;
 
 	for (;;) {
-		fd = net_accept(worker.listen_fd, &addr, &port);
+		bool is_unix = worker.settings->jmap_unix_socket[0] != '\0';
+
+		fd = net_accept(worker.listen_fd,
+				is_unix ? NULL : &addr,
+				is_unix ? NULL : &port);
 		if (fd < 0) {
 			if (NET_ACCEPT_ENOCONN(errno))
 				break;
@@ -566,6 +574,82 @@ static void accept_connections(void *context ATTR_UNUSED)
 	}
 }
 
+/* net_listen_unix_unlink_stale() unlinks any existing path whose connect()
+   fails with ECONNREFUSED, including regular files on Linux. Refuse to start
+   when the configured path exists but is not a socket. */
+static void unix_socket_check_path(const char *path)
+{
+	struct stat st;
+
+	if (lstat(path, &st) < 0) {
+		if (errno != ENOENT)
+			i_fatal("lstat(%s): %m", path);
+		return;
+	}
+	if (!S_ISSOCK(st.st_mode))
+		i_fatal("jmap_unix_socket '%s' exists and is not a socket", path);
+}
+
+static struct group *unix_socket_resolve_group(const char *group_name)
+{
+	struct group *gr = getgrnam(group_name);
+
+	if (gr == NULL)
+		i_fatal("jmap_unix_socket_group '%s' does not exist", group_name);
+	return gr;
+}
+
+/* Socket file permissions are the local access control in Unix-socket mode:
+   only the owner and members of the configured group may reach the proxy. */
+static void unix_socket_set_permissions(const char *path,
+					const struct group *gr)
+{
+	if (chown(path, (uid_t)-1, gr->gr_gid) < 0) {
+		int saved_errno = errno;
+		(void)unlink(path);
+		errno = saved_errno;
+		i_fatal("chown(%s) to group '%s' failed: %m "
+			"(run the worker with CAP_CHOWN or in that group)",
+			path, gr->gr_name);
+	}
+	if (chmod(path, 0660) < 0) {
+		int saved_errno = errno;
+		(void)unlink(path);
+		errno = saved_errno;
+		i_fatal("chmod(%s): %m", path);
+	}
+}
+
+static void unix_socket_record_inode(const char *path)
+{
+	struct stat st;
+
+	if (lstat(path, &st) < 0)
+		i_fatal("lstat(%s): %m", path);
+	if (!S_ISSOCK(st.st_mode))
+		i_fatal("jmap_unix_socket '%s' is not a socket after binding", path);
+	worker.listen_dev = st.st_dev;
+	worker.listen_ino = st.st_ino;
+}
+
+static void unix_socket_unlink_on_shutdown(const char *path)
+{
+	struct stat st;
+
+	if (lstat(path, &st) < 0) {
+		if (errno != ENOENT)
+			i_error("lstat(%s): %m", path);
+		return;
+	}
+	/* Only unlink the socket this process bound; never delete a replacement
+	   file or a non-socket left at the path. */
+	if (!S_ISSOCK(st.st_mode) || st.st_dev != worker.listen_dev ||
+	    st.st_ino != worker.listen_ino)
+		return;
+	if (unlink(path) < 0)
+		i_error("unlink(%s): %m", path);
+}
+
 static const char *get_auth_socket_path(void)
 {
 	const char *path;
@@ -605,8 +689,9 @@ static void settings_init(void)
 int main(int argc, char **argv)
 {
 	struct ip_addr ip;
-	in_port_t port;
-	const char *auth_socket;
+	in_port_t port = 0;
+	const char *auth_socket, *unix_socket, *listen_desc;
+	struct group *unix_group = NULL;
 	int c;
 
 	/* A client that keeps writing after we reject and close its connection
@@ -637,37 +722,60 @@ int main(int argc, char **argv)
 		worker.settings->jmap_io_timeout_msecs);
 	auth_client_connect(worker.auth);
 
-	{
-		const char *listen = worker.settings->jmap_listen;
-		bool loopback = strcmp(listen, "127.0.0.1") == 0 ||
-			strcmp(listen, "::1") == 0;
-		if (!loopback && !worker.settings->jmap_allow_plain_auth)
-			i_fatal("plain HTTP Basic credentials require a loopback "
-				"listener or explicit jmap_allow_plain_auth behind TLS");
-	}
 	worker.storage_ctx = mail_storage_service_init(worker.service,
 		MAIL_STORAGE_SERVICE_FLAG_USERDB_LOOKUP);
 
-	if (net_addr2ip(worker.settings->jmap_listen, &ip) != 0)
-		i_fatal("invalid jmap_listen address: '%s'",
-			worker.settings->jmap_listen);
-	port = worker.settings->jmap_port;
-	worker.listen_fd = net_listen(&ip, &port, 64);
-	if (worker.listen_fd < 0)
-		i_fatal("net_listen(%s:%u) failed: %m",
-			worker.settings->jmap_listen, port);
-	net_set_nonblock(worker.listen_fd, TRUE);
+	unix_socket = worker.settings->jmap_unix_socket;
+	if (unix_socket[0] != '\0') {
+		/* Socket permissions are the local access control, so the TCP
+		   loopback / jmap_allow_plain_auth gate does not apply. */
+		unix_socket_check_path(unix_socket);
+		unix_group = unix_socket_resolve_group(
+			worker.settings->jmap_unix_socket_group);
+		{
+			/* Avoid any window where the socket is group/world
+			   accessible before chown/chmod to 0660. */
+			mode_t old_umask = umask(0077);
+			worker.listen_fd = net_listen_unix_unlink_stale(unix_socket, 64);
+			umask(old_umask);
+		}
+		if (worker.listen_fd < 0)
+			i_fatal("net_listen_unix_unlink_stale(%s) failed: %m",
+				unix_socket);
+		unix_socket_set_permissions(unix_socket, unix_group);
+		unix_socket_record_inode(unix_socket);
+		net_set_nonblock(worker.listen_fd, TRUE);
+		listen_desc = t_strconcat("unix:", unix_socket, NULL);
+	} else {
+		const char *listen = worker.settings->jmap_listen;
+		bool loopback = strcmp(listen, "127.0.0.1") == 0 ||
+			strcmp(listen, "::1") == 0;
+
+		if (!loopback && !worker.settings->jmap_allow_plain_auth)
+			i_fatal("plain HTTP Basic credentials require a loopback "
+				"listener or explicit jmap_allow_plain_auth behind TLS");
+		if (net_addr2ip(listen, &ip) != 0)
+			i_fatal("invalid jmap_listen address: '%s'", listen);
+		port = worker.settings->jmap_port;
+		worker.listen_fd = net_listen(&ip, &port, 64);
+		if (worker.listen_fd < 0)
+			i_fatal("net_listen(%s:%u) failed: %m", listen, port);
+		net_set_nonblock(worker.listen_fd, TRUE);
+		listen_desc = t_strdup_printf("%s:%u", listen, port);
+	}
 	worker.listen_io = io_add(worker.listen_fd, IO_READ,
 				  accept_connections, NULL);
 
-	i_info("dovecot-jmap-http listening on %s:%u (enabled=%s, auth=%s)",
-	       worker.settings->jmap_listen, port,
-	       worker.settings->jmap_enabled ? "yes" : "no", auth_socket);
+	i_info("dovecot-jmap-http listening on %s (enabled=%s, auth=%s)",
+	       listen_desc, worker.settings->jmap_enabled ? "yes" : "no",
+	       auth_socket);
 	io_loop_run(current_ioloop);
 
 	io_remove(&worker.listen_io);
 	if (close(worker.listen_fd) < 0)
 		i_error("close(listener): %m");
+	if (unix_socket[0] != '\0')
+		unix_socket_unlink_on_shutdown(unix_socket);
 	mail_storage_service_deinit(&worker.storage_ctx);
 	auth_client_deinit(&worker.auth);
 	child_wait_deinit();

@@ -12,8 +12,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <sys/un.h>
 
 #include "settings-parser.h"
+
+/* sockaddr_un.sun_path is 108 bytes on Linux; reserve the terminating NUL. */
+#define JMAP_MAX_UNIX_SOCKET_PATH (sizeof(((struct sockaddr_un *)0)->sun_path) - 1)
 
 #define JMAP_DEFAULT_URL_PREFIX "/jmap/"
 #define JMAP_DEFAULT_MAX_REQUEST_SIZE ((uoff_t)10485760)
@@ -43,6 +47,8 @@ struct jmap_settings {
 	const char *jmap_auth_socket;
 	const char *jmap_listen;
 	in_port_t jmap_port;
+	const char *jmap_unix_socket;
+	const char *jmap_unix_socket_group;
 	const char *jmap_submission_sink;
 	unsigned int jmap_io_timeout_msecs;
 	bool jmap_audit_log;
