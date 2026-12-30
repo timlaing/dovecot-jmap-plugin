@@ -343,7 +343,8 @@ def test_unix_socket_non_root_chown_eperm_and_configurable_group(unix_worker):
     eperm_worker = unix_worker(run_as=(nobody.pw_uid, nogroup.gr_gid))
     assert eperm_worker.start(expect_failure=True) != 0
     log = read_log(eperm_worker.log)
-    assert "chown" in log and "CAP_CHOWN" in log
+    assert "chown" in log
+    assert "CAP_CHOWN" in log
     assert not os.path.exists(eperm_worker.sock)
 
     # With a group the non-root worker belongs to, chown succeeds and 0660
