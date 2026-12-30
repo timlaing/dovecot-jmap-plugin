@@ -169,6 +169,7 @@ static bool jmap_add_pagination(struct json_tree_node *args,
 	end = start + limit < count ? start + limit : count;
 	for (i = start; i < end; i++)
 		(void)json_tree_node_add_string(result, NULL, ids[i]);
+	(void)json_tree_node_add_number_int(args, "position", start);
 	(void)json_tree_node_add_number_int(args, "total", count);
 	return TRUE;
 }

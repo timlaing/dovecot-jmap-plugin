@@ -298,8 +298,10 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 		}
 		np = array_get(&nodes, &count);
 		if (count == 0) {
-			ctx->error = "invalid FilterCondition";
-			return FALSE;
+			/* RFC 8621 section 4.4.1: an empty FilterCondition matches
+			   every email. */
+			*root_r = NULL;
+			return TRUE;
 		}
 		root = np[0];
 		for (i = 1; i < count; i++) {
