@@ -21,7 +21,12 @@ lintian --fail-on error dist/*.deb
 ```
 
 The package depends on `dovecot-core (>= 2.4.2)` and `libc6`, and is built for
-both `amd64` and `arm64` in CI.
+both `amd64` and `arm64` in CI. It suggests `apache2` and `nginx`
+as optional TLS-terminating reverse proxies: neither web server is installed,
+enabled, or configured by the package. The administrator must explicitly choose
+and configure one reverse proxy with TLS before exposing JMAP on a non-loopback
+listener (`jmap_allow_plain_auth = no` restricts HTTP Basic credentials to
+loopback).
 
 ## Package contents
 
