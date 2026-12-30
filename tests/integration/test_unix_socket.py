@@ -441,8 +441,14 @@ ProxyPassReverse "/jmap/" "unix:{worker.sock}|http://127.0.0.1/jmap/"
         assert status == 200
         assert json.loads(text)["methodResponses"][0][1]["message"] == "apache-uds"
 
-        with open(access_log, encoding="utf-8") as log:
-            lines = log.read()
+        deadline = time.time() + 10
+        lines = ""
+        while time.time() < deadline:
+            with open(access_log, encoding="utf-8") as log:
+                lines = log.read()
+            if '"POST /jmap/ HTTP/1.1" 200' in lines:
+                break
+            time.sleep(0.05)
         assert '"GET /.well-known/jmap HTTP/1.1" 302' in lines
         assert '"GET /jmap/session HTTP/1.1" 200' in lines
         assert '"POST /jmap/ HTTP/1.1" 200' in lines
