@@ -14,11 +14,36 @@
 #include "jmap-state.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+int jmap_private_dir_ensure(const char *dir)
+{
+	struct stat st;
+	int fd;
+
+	if (mkdir(dir, 0700) < 0 && errno != EEXIST)
+		return -1;
+	/* A predictable subdir name in a sticky world-writable parent can be
+	   pre-created by another local UID; fail closed unless it is a real
+	   directory owned by this euid with mode 0700. */
+	fd = open(dir, O_DIRECTORY | O_NOFOLLOW | O_RDONLY);
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) < 0) {
+		(void)close(fd);
+		return -1;
+	}
+	(void)close(fd);
+	if (st.st_uid != geteuid() || (st.st_mode & 07777) != 0700)
+		return -1;
+	return 0;
+}
 
 bool jmap_state_is_valid(const char *state)
 {
@@ -185,7 +210,8 @@ void jmap_state_journal_put(const char *state_dir, const char *account_id,
 	if (state_dir == NULL || !jmap_state_is_valid(state))
 		return;
 	(void)mkdir(t_strconcat(state_dir, "/jmap-state", NULL), 0700);
-	(void)mkdir(dir, 0700);
+	if (jmap_private_dir_ensure(dir) < 0)
+		return;
 	state_journal_expire(dir);
 	path = t_strconcat(dir, "/", state, NULL);
 	tmp = t_strconcat(path, ".tmp", NULL);

@@ -20,6 +20,7 @@
 #include "jmap-json.h"
 #include "jmap-mailbox.h"
 #include "jmap-session.h"
+#include "jmap-state.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -398,7 +399,7 @@ void jmap_upload_handle(struct jmap_request_context *ctx, const char *path)
 	}
 	dir = jmap_upload_dir(ctx, account_id);
 	jmap_upload_expire(dir, ioloop_time);
-	if (mkdir(dir, 0700) < 0 && errno != EEXIST) {
+	if (jmap_private_dir_ensure(dir) < 0) {
 		jmap_error_problem(ctx->output, JMAP_ERROR_SERVER_ERROR,
 			"Unable to prepare upload storage", NULL, ctx->cors_origin);
 		return;

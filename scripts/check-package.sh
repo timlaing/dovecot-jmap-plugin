@@ -64,6 +64,7 @@ assert_no_enabled_proxy() {
 }
 
 CONFFILE=/etc/dovecot/conf.d/95-jmap.conf
+DROPIN=/etc/dovecot/conf.d/90-jmap-package-defaults.conf
 UNIT=/usr/lib/systemd/system/dovecot-jmap-http.service
 APACHE_SNIPPET=/etc/apache2/conf-available/dovecot-jmap-proxy.conf
 NGINX_SNIPPET=/etc/nginx/snippets/dovecot-jmap-proxy.conf
@@ -73,6 +74,37 @@ APACHE_STARTED=0
 NGINX_STARTED=0
 CONFFILE_SAVED=0
 UNIT_ENABLED_BY_CHECK=0
+
+
+extract_file() {
+  local deb="$1"
+  local member="$2"
+  local out="$3"
+  dpkg-deb --fsys-tarfile "$deb" | tar -xOf - "$member" > "$out"
+}
+
+assert_no_active_jmap_settings() {
+  local file="$1"
+  if grep -Eq '^[[:space:]]*(jmap_[A-Za-z0-9_]+[[:space:]]*=|mail_plugins[[:space:]]*=.*jmap)' "$file"; then
+    die "active plugin settings in $file"
+  fi
+}
+
+assert_active_defaults() {
+  local file="$1"
+  grep -qx 'jmap_enabled = yes' "$file" || die "$file missing jmap_enabled = yes"
+  grep -qx 'jmap_listen = 127.0.0.1' "$file" || die "$file missing jmap_listen = 127.0.0.1"
+  grep -qx 'jmap_port = 8080' "$file" || die "$file missing jmap_port = 8080"
+  grep -qx 'jmap_allow_plain_auth = no' "$file" || die "$file missing jmap_allow_plain_auth = no"
+  if grep -Eq '^[[:space:]]*(jmap_auth_socket|jmap_submission_sink)[[:space:]]*=' "$file"; then
+    die "$file must leave jmap_auth_socket and jmap_submission_sink unset"
+  fi
+}
+
+assert_state_dirs() {
+  [[ "$(stat -c '%U:%G %a' /var/lib/dovecot/jmap-uploads)" == 'root:root 1777' ]] ||     die 'jmap-uploads dir must be root:root 1777'
+  [[ "$(stat -c '%U:%G %a' /var/lib/dovecot/jmap-state)" == 'root:root 1777' ]] ||     die 'jmap-state dir must be root:root 1777'
+}
 
 die() {
   printf 'FAIL %s\n' "$*" >&2
@@ -202,7 +234,9 @@ build_package() {
     'usr/lib/systemd/system/dovecot-jmap-http.service' \
     'etc/apache2/conf-available/dovecot-jmap-proxy.conf' \
     'etc/nginx/snippets/dovecot-jmap-proxy.conf' \
-    'etc/dovecot/conf.d/95-jmap.conf'; do
+    'etc/dovecot/conf.d/95-jmap.conf' \
+    'usr/share/dovecot-jmap-plugin/90-jmap-package-defaults.conf' \
+    'usr/lib/tmpfiles.d/dovecot-jmap.conf'; do
     grep -q "$path" "$TMPDIR/contents-$version" || die "$version: package missing $path"
   done
   grep -q 'dovecot-core (>= 2.4.2)' < <(dpkg-deb -f "$deb" Depends)
@@ -211,6 +245,7 @@ build_package() {
   suggests="$(dpkg-deb -f "$deb" Suggests)"
   [[ "$depends" == "$EXPECTED_DEPENDS" ]] || die "$version: unexpected Depends '$depends'"
   [[ "$suggests" == "$EXPECTED_SUGGESTS" ]] || die "$version: unexpected Suggests '$suggests'"
+  extract_file "$deb" ./etc/dovecot/conf.d/95-jmap.conf "$TMPDIR/conffile-$version"
   dpkg-deb --control "$deb" "$TMPDIR/control-$version"
   for path in \
     '/etc/dovecot/conf.d/95-jmap.conf' \
@@ -219,6 +254,25 @@ build_package() {
     grep -qx "$path" "$TMPDIR/control-$version/conffiles" || \
       die "$version: missing conffile $path"
   done
+  if grep -qx "$DROPIN" "$TMPDIR/control-$version/conffiles"; then
+    die "$version: package drop-in must not be a conffile"
+  fi
+  extract_file "$deb" "./usr/share/dovecot-jmap-plugin/90-jmap-package-defaults.conf" \
+    "$TMPDIR/dropin-$version"
+  assert_active_defaults "$TMPDIR/dropin-$version"
+  assert_no_active_jmap_settings "$TMPDIR/conffile-$version"
+  grep -q 'install_dropin' "$TMPDIR/control-$version/postinst" || \
+    die "$version: postinst missing install_dropin"
+  grep -q 'provision_state_dirs' "$TMPDIR/control-$version/postinst" || \
+    die "$version: postinst missing provision_state_dirs"
+  # shellcheck disable=SC2016 # literal prerm variable reference
+  grep -q 'rm -f "$DROPIN"' "$TMPDIR/control-$version/prerm" || \
+    die "$version: prerm missing drop-in removal"
+  extract_file "$deb" "./usr/lib/tmpfiles.d/dovecot-jmap.conf" "$TMPDIR/tmpfiles-$version"
+  grep -qx 'd /var/lib/dovecot/jmap-uploads 1777 root root -' "$TMPDIR/tmpfiles-$version" || \
+    die "$version: tmpfiles missing jmap-uploads entry"
+  grep -qx 'd /var/lib/dovecot/jmap-state 1777 root root -' "$TMPDIR/tmpfiles-$version" || \
+    die "$version: tmpfiles missing jmap-state entry"
   local script
   for script in postinst prerm postrm; do
     [[ -f "$TMPDIR/control-$version/$script" ]] || die "$version: missing $script"
@@ -233,15 +287,18 @@ CALVER_DEB="$(build_package 2026.12.0)"
 snapshot_web_server_state "$TMPDIR/webserver-before"
 assert_no_enabled_proxy 'baseline'
 
-# Unmodified clean install must enforce the packaged jmap_enabled = no default:
-# unit disabled/stopped and no web-server config auto-enabled.
+# Unmodified clean install enables JMAP on loopback via the non-conffile
+# drop-in, leaving 95-jmap.conf clean and no web-server config auto-enabled.
 dpkg --install "$CI_DEB" >/dev/null
 assert_web_server_unchanged "$TMPDIR/webserver-before" 'CI 0.0.0 install'
 assert_no_enabled_proxy 'CI 0.0.0 install'
-[[ "$(doveconf jmap_enabled)" == 'jmap_enabled = no' ]] || \
-  die 'unmodified fresh install did not keep jmap_enabled = no'
-assert_unit_disabled
-assert_unit_stopped
+[[ "$(doveconf jmap_enabled)" == 'jmap_enabled = yes' ]] || \
+  die 'unmodified fresh install did not enable JMAP'
+assert_active_defaults "$DROPIN"
+assert_no_active_jmap_settings "$CONFFILE"
+assert_state_dirs
+assert_unit_enabled
+assert_unit_active
 
 # Disposable-container upgrade check: local conffile edits must survive.
 printf '# synthetic-conffile-upgrade-marker\n' >> "$CONFFILE"
@@ -379,6 +436,12 @@ http {
 EOF
 if nginx -t -c "$TMPDIR/nginx-http-scope.conf" -p "$TMPDIR" >/dev/null 2>&1; then
   die 'nginx snippet was accepted in http {} scope'
+fi
+
+# The packaged drop-in enables the worker on 127.0.0.1:8080; stop it without
+# changing enablement so the synthetic auth/worker fixture can bind that port.
+if [[ "$systemd_running" -eq 1 ]]; then
+  deb-systemd-invoke stop dovecot-jmap-http.service >/dev/null
 fi
 
 # Synthetic Dovecot auth socket and loopback worker using the ExecStart binary.
@@ -550,18 +613,20 @@ postinst_configure 0.0.0-1
 assert_unit_enabled
 assert_unit_active
 
-# Default (jmap_enabled = no) -> yes via dpkg-reconfigure must also re-enable.
+# Policy disable (jmap_enabled = no in the conffile) -> yes via dpkg-reconfigure
+# must re-enable and start the unit (distinct from a manual systemctl disable).
 if [[ "$systemd_running" -eq 1 ]]; then
   cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
+  printf 'jmap_enabled = no\n' >> "$CONFFILE"
   postinst_configure 0.0.0-1
   assert_unit_disabled
   assert_unit_stopped
-  printf 'jmap_enabled = yes\n' >> "$CONFFILE"
+  sed -i '/^jmap_enabled = no$/d' "$CONFFILE"
   postinst_configure 0.0.0-1
   assert_unit_enabled
   assert_unit_active
 else
-  printf 'SKIP default-no to yes dpkg-reconfigure check (systemd is not PID 1)\n'
+  printf 'SKIP policy-no to yes dpkg-reconfigure check (systemd is not PID 1)\n'
 fi
 
 # Manual `systemctl disable --now` must be preserved on upgrade/reconfigure
@@ -614,6 +679,25 @@ DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$PRERM" remove
 assert_unit_disabled
 assert_unit_stopped
 cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
+
+# Upgrade from wrong-owner 0700 state dirs must repair owner/mode.
+chown 12345:12345 /var/lib/dovecot/jmap-uploads /var/lib/dovecot/jmap-state
+chmod 0700 /var/lib/dovecot/jmap-uploads /var/lib/dovecot/jmap-state
+postinst_configure 0.0.0-1
+assert_state_dirs
+
+# Non-purge removal must leave no active plugin settings so dovecot-core's
+# restart triggers succeed; reinstall must restore the drop-in and unit.
+cp "$CONFFILE" "$TMPDIR/95-jmap.conf.orig"
+DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$PRERM" remove
+[[ ! -e "$DROPIN" ]] || die 'prerm remove left the defaults drop-in'
+assert_no_active_jmap_settings "$CONFFILE"
+doveconf -n >/dev/null || die 'doveconf failed after prerm remove'
+dpkg --install "$CI_DEB" >/dev/null
+assert_active_defaults "$DROPIN"
+assert_state_dirs
+assert_unit_enabled
+assert_unit_active
 
 if [[ "$systemd_running" -eq 1 ]]; then
   printf 'PASS package checks (systemd PID 1: active-state checks verified): CI 0.0.0, CalVer 2026.12.0, conffile preservation, systemd unit, Apache/nginx snippets\n'

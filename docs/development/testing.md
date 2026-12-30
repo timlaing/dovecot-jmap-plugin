@@ -14,13 +14,13 @@ docker compose -f dev/compose.yml run --rm dev bash -lc '
 
 ## Test layers
 
-| Layer          | Tool                                                      | Scope                                                                   |
-| -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Unit tests     | CTest                                                     | Pure helpers, JSON framing, bounds, ABI symbols                         |
-| Config checks  | yamllint, markdownlint-cli2, actionlint, shellcheck       | Repository config and workflows                                         |
-| Package checks | `cpack`, `lintian --fail-on error`, `dpkg-deb --contents` | Debian package correctness                                              |
-| Worker smoke   | `scripts/smoke-worker.sh` (container-only)                | Dovecot auth/userdb, Basic auth, bounds, fail-closed                    |
-| Integration    | `python3 -m pytest -q tests/integration` (container-only) | Dovecot auth/userdb, synthetic Maildir, mock SMTP sink, full JMAP flows |
+| Layer          | Tool                                                                                                            | Scope                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Unit tests     | CTest                                                                                                           | Pure helpers, JSON framing, bounds, ABI symbols                         |
+| Config checks  | yamllint, markdownlint-cli2, actionlint, shellcheck                                                             | Repository config and workflows                                         |
+| Package checks | `cpack`, `lintian --fail-on error`, `dpkg-deb --contents`, `scripts/check-package.sh` under systemd PID 1 in CI | Debian package correctness and maintainer scripts                       |
+| Worker smoke   | `scripts/smoke-worker.sh` (container-only)                                                                      | Dovecot auth/userdb, Basic auth, bounds, fail-closed                    |
+| Integration    | `python3 -m pytest -q tests/integration` (container-only)                                                       | Dovecot auth/userdb, synthetic Maildir, mock SMTP sink, full JMAP flows |
 
 `scripts/check.sh` reports an explicit `SKIP` for tooling unavailable locally;
 CI installs all required tooling and does not skip those checks.

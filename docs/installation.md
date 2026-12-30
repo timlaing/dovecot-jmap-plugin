@@ -1,9 +1,13 @@
 # Installation
 
-!!! note "Disabled by default"
-Installing this package does not enable JMAP. Review TLS, authentication and
-listener settings in `/etc/dovecot/conf.d/95-jmap.conf` before setting
-`jmap_enabled = yes`.
+!!! note "Enabled on install (loopback only)"
+`dpkg -i` writes the non-conffile drop-in
+`/etc/dovecot/conf.d/90-jmap-package-defaults.conf` with `jmap_enabled = yes`
+and a loopback-only listener (`127.0.0.1:8080`), and enables and starts
+`dovecot-jmap-http.service` on systemd hosts. This is an intentional
+owner-approved behaviour change from the R00-R15 fail-closed default. Remote
+access still requires an explicit TLS reverse proxy; no web server or SMTP sink
+is installed or enabled automatically.
 
 ## Prerequisites
 
@@ -28,19 +32,46 @@ and configure one reverse proxy with TLS before exposing JMAP on a non-loopback
 listener (`jmap_allow_plain_auth = no` restricts HTTP Basic credentials to
 loopback).
 
+## What installation does
+
+`postinst` provisions `<state_dir>/jmap-uploads` and `<state_dir>/jmap-state`
+on every configure as real root-owned directories (mode `1777`, sticky;
+`/usr/lib/tmpfiles.d/dovecot-jmap.conf` covers the default `/var/lib/dovecot`),
+enables and starts
+`dovecot-jmap-http.service` on fresh install via `deb-systemd-helper` and
+`deb-systemd-invoke`, and fails closed when `doveconf jmap_enabled` is not
+`yes`. Upgrades preserve admin disable/mask state and restart previously
+enabled units; `prerm` stops on upgrade/remove and disables on removal;
+`postrm` purges helper state and reloads systemd non-fatally. Policy-rc.d is
+honoured. `95-jmap.conf` is never modified by maintainer scripts: on
+`dpkg -r`/`deconfigure`, `prerm` removes the non-conffile drop-in so
+`dovecot-core` restart triggers succeed with zero active `jmap_*` settings once
+the settings module is removed. `dpkg --purge` removes the conffile. No reverse
+proxy, web server or SMTP submission sink is installed or enabled;
+`jmap_submission_sink` stays unset.
+
+`/etc/dovecot/conf.d/95-jmap.conf` is a Debian conffile with all plugin
+directives commented out; local edits (including setting `jmap_enabled = no`)
+are preserved by dpkg on upgrade and take precedence over the `90-` drop-in.
+Configure a TLS reverse proxy in front of `127.0.0.1:8080` before allowing
+remote clients.
+
 ## Package contents
 
-| Path                                                       | Purpose                                |
-| ---------------------------------------------------------- | -------------------------------------- |
-| `/usr/lib/dovecot/modules/lib25_jmap_plugin.so`            | Dovecot 2.4 plugin module              |
-| `/usr/lib/dovecot/modules/settings/lib25_jmap_settings.so` | Settings module (`doveconf` parser)    |
-| `/usr/lib/dovecot/dovecot-jmap-http`                       | HTTP worker (RPATH `/usr/lib/dovecot`) |
-| `/etc/dovecot/conf.d/95-jmap.conf`                         | Disabled-by-default Debian conffile    |
-| `/usr/lib/systemd/system/dovecot-jmap-http.service`        | Opt-in systemd unit for the worker     |
-| `/etc/apache2/conf-available/dovecot-jmap-proxy.conf`      | Disabled-by-default Apache TLS include |
-| `/etc/nginx/snippets/dovecot-jmap-proxy.conf`              | Disabled-by-default nginx TLS include  |
-| `/usr/share/lintian/overrides/dovecot-jmap-plugin`         | Lintian overrides                      |
-| `/usr/share/doc/dovecot-jmap-plugin/`                      | Copyright and changelogs               |
+| Path                                                           | Purpose                                    |
+| -------------------------------------------------------------- | ------------------------------------------ |
+| `/usr/lib/dovecot/modules/lib25_jmap_plugin.so`                | Dovecot 2.4 plugin module                  |
+| `/usr/lib/dovecot/modules/settings/lib25_jmap_settings.so`     | Settings module (`doveconf` parser)        |
+| `/usr/lib/dovecot/dovecot-jmap-http`                           | HTTP worker (RPATH `/usr/lib/dovecot`)     |
+| `/etc/dovecot/conf.d/95-jmap.conf`                             | Commented-out Debian conffile              |
+| `/etc/dovecot/conf.d/90-jmap-package-defaults.conf`            | Package-managed enabled-on-install drop-in |
+| `/usr/share/dovecot-jmap-plugin/90-jmap-package-defaults.conf` | Drop-in template                           |
+| `/usr/lib/systemd/system/dovecot-jmap-http.service`            | Systemd unit for the HTTP worker           |
+| `/usr/lib/tmpfiles.d/dovecot-jmap.conf`                        | Sticky JMAP state/upload parent dirs       |
+| `/etc/apache2/conf-available/dovecot-jmap-proxy.conf`          | Disabled-by-default Apache TLS include     |
+| `/etc/nginx/snippets/dovecot-jmap-proxy.conf`                  | Disabled-by-default nginx TLS include      |
+| `/usr/share/lintian/overrides/dovecot-jmap-plugin`             | Lintian RUNPATH override                   |
+| `/usr/share/doc/dovecot-jmap-plugin/`                          | Copyright and changelogs                   |
 
 ## Enabling the systemd unit
 
@@ -166,3 +197,9 @@ nginx `location = /.well-known/jmap { proxy_pass http://unix:/run/dovecot/jmap.s
 and `location /jmap/ { proxy_pass http://unix:/run/dovecot/jmap.sock:/jmap/; }`.
 Leaving `jmap_unix_socket` empty keeps the default TCP listener
 (`jmap_listen = 127.0.0.1`, `jmap_port = 8080`).
+
+The compiled C default remains `jmap_enabled = false` for standalone
+worker runs without the packaged configuration; the package-managed drop-in
+is what enables JMAP on installation. Configure TLS termination and
+authentication before allowing remote clients, or override
+`jmap_enabled = no` in `/etc/dovecot/conf.d/95-jmap.conf`.

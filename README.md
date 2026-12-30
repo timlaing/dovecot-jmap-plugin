@@ -7,8 +7,12 @@ An open-source C plugin and HTTP worker adding [JMAP](https://jmap.io/)
 (RFC 8620/8621) support to [Dovecot](https://www.dovecot.org/) 2.4 on a
 self-hosted mail server.
 
-JMAP is disabled by default (`jmap_enabled = no`). Review TLS, authentication
-and listener settings in `/etc/dovecot/conf.d/95-jmap.conf` before enabling it.
+Installing the `.deb` enables JMAP on a loopback-only listener
+(`jmap_enabled = yes`, `127.0.0.1:8080`) via a package-managed drop-in and
+enables/starts `dovecot-jmap-http.service` on systemd hosts. This is an intentional
+owner-approved change from the R00-R15 fail-closed default; configure a TLS
+reverse proxy in front of the loopback listener for remote access. No web server
+or SMTP sink is installed or enabled automatically.
 
 ## Project status
 

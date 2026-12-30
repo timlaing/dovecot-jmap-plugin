@@ -1,5 +1,7 @@
 #!/bin/sh
-# Manage the JMAP HTTP worker according to doveconf jmap_enabled.
+# Provision JMAP state dirs and manage the systemd unit on install/upgrade.
+# Enabled-on-install defaults live in a package-managed non-conffile drop-in so
+# 95-jmap.conf stays a clean dpkg conffile and admin edits are preserved.
 # Fresh install with jmap_enabled = yes enables/starts the unit. Upgrades and
 # dpkg-reconfigure preserve an admin's manual systemctl disable/mask, but
 # re-enable a unit that a previous jmap_enabled = no disabled by policy.
@@ -9,6 +11,9 @@ set -e
 SERVICE=dovecot-jmap-http.service
 POLICY_MARKER=/var/lib/dovecot/jmap-policy-disabled
 UPGRADE_ACTIVE_MARKER=/var/lib/dovecot/jmap-was-active-before-upgrade
+DROPIN=/etc/dovecot/conf.d/90-jmap-package-defaults.conf
+DROPIN_TEMPLATE=/usr/share/dovecot-jmap-plugin/90-jmap-package-defaults.conf
+REMOVED_MARKER=/var/lib/dovecot/jmap-removed-marker
 
 jmap_enabled() {
     command -v doveconf >/dev/null 2>&1 || return 1
@@ -97,6 +102,32 @@ enable_unit() {
     unit_enabled
 }
 
+install_dropin() {
+    mkdir -p /etc/dovecot/conf.d
+    cp "$DROPIN_TEMPLATE" "$DROPIN"
+    chmod 0644 "$DROPIN"
+}
+
+provision_state_dirs() {
+    state_dir="$(doveconf state_dir 2>/dev/null || true)"
+    case "$state_dir" in
+        "state_dir = "/*) state_dir="${state_dir#state_dir = }" ;;
+        *) state_dir=/var/lib/dovecot ;;
+    esac
+    for sub in jmap-uploads jmap-state; do
+        dir="$state_dir/$sub"
+        if [ -L "$dir" ]; then
+            printf 'refusing symlink %s\n' "$dir" >&2
+            return 1
+        fi
+        if [ ! -d "$dir" ]; then
+            mkdir -p "$dir"
+        fi
+        chown root:root "$dir"
+        chmod 1777 "$dir"
+    done
+}
+
 case "${1:-}" in
     abort-upgrade)
         # dpkg unwinds a failed upgrade with the old postinst; restore the
@@ -110,9 +141,19 @@ case "${1:-}" in
         ;;
     configure)
         if command -v deb-systemd-helper >/dev/null 2>&1; then
-            # Only clears dpkg-created masks, never an admin's systemctl mask.
+            # Only clears dpkg-created masks (tracked by deb-systemd-helper),
+            # never an admin's systemctl mask.
             deb-systemd-helper unmask "$SERVICE" >/dev/null 2>&1 || true
         fi
+        install_dropin
+        provision_state_dirs
+        # A reinstall after `dpkg -r` passes the previous version to postinst;
+        # treat it as a fresh install so the unit is enabled again.
+        fresh_install=0
+        if [ -z "${2:-}" ] || [ -f "$REMOVED_MARKER" ]; then
+            fresh_install=1
+        fi
+        rm -f "$REMOVED_MARKER"
 
         if ! jmap_enabled; then
             if command -v deb-systemd-helper >/dev/null 2>&1; then
@@ -129,10 +170,10 @@ case "${1:-}" in
             exit 0
         fi
 
-        if [ -z "${2:-}" ] || unit_previously_enabled; then
-            # Fresh install, or an enabled unit (including one disabled by
-            # jmap_enabled = no policy): (re)enable and restart so new binaries
-            # and configuration take effect.
+        if [ "$fresh_install" -eq 1 ] || unit_previously_enabled; then
+            # Fresh install/reinstall after removal, or an enabled unit
+            # (including one disabled by jmap_enabled = no policy):
+            # (re)enable and restart so new binaries and config take effect.
             enable_unit
             clear_policy_disabled
             if command -v deb-systemd-helper >/dev/null 2>&1; then

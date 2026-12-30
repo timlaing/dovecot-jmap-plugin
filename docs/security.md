@@ -9,12 +9,20 @@ for the full policy.
 
 ## Deployment posture
 
-- JMAP is disabled by default (`jmap_enabled = no`).
-- The packaged `dovecot-jmap-http.service` unit is disabled by default and
-  enabled and started on fresh install by `postinst` only when `doveconf jmap_enabled`
-  reports `yes`; upgrades preserve an admin manual `systemctl disable` or
+- On package install, JMAP is enabled on loopback only (`jmap_enabled = yes`,
+  `127.0.0.1:8080`) via the non-conffile drop-in
+  `/etc/dovecot/conf.d/90-jmap-package-defaults.conf`, and
+  `dovecot-jmap-http.service` is enabled and started. This is an intentional
+  owner-approved behaviour change from the R00-R15 fail-closed default; the
+  compiled C default remains `jmap_enabled = false` without configuration.
+  The conffile `/etc/dovecot/conf.d/95-jmap.conf` loads after the drop-in and is
+  preserved on upgrades, so setting `jmap_enabled = no` locally disables JMAP
+  across upgrades. Upgrades preserve an admin manual `systemctl disable` or
   `systemctl mask`, and `jmap_enabled = no` always stops and disables the unit.
   `prerm` stops on upgrade and stops and disables on removal.
+- The package does not install or enable a web server, TLS reverse proxy or
+  SMTP submission sink; remote access requires explicit TLS reverse-proxy
+  configuration in front of the loopback listener.
 - Apache and nginx reverse-proxy snippets ship disabled in `conf-available`
   and `snippets` and never modify active virtual hosts or server blocks during
   installation.
@@ -48,6 +56,15 @@ for the full policy.
 - Uploaded blobs and state journals are stored per account under Dovecot's
   `state_dir`/`base_dir` with mode-0700 directories and bounded lifetimes;
   identical content uploaded by different accounts never shares a lookup path.
+  To let privilege-dropped mail users create those private per-account
+  directories under stock root:root 0755 `/var/lib/dovecot`, installation
+  provisions only `<state_dir>/jmap-uploads` and `<state_dir>/jmap-state` as
+  sticky mode-1777 parent directories (root-owned; no mail data is stored at
+  the parent level). Dovecot's global `state_dir` permissions are unchanged.
+  `postinst` repairs ownership and mode on every configure and refuses symlink
+  targets; each per-account `0700` directory is verified via
+  `O_DIRECTORY|O_NOFOLLOW` and `fstat` to be owned by the requesting euid
+  before writes, so pre-created attacker-owned subdirectories fail closed.
 - Submission relay is disabled unless `jmap_submission_sink` is explicitly set
   to a trusted loopback SMTP service; the client never connects to arbitrary
   hosts.
