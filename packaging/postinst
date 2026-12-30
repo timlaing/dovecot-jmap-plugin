@@ -1,7 +1,6 @@
 #!/bin/sh
-# Enable and start the JMAP HTTP worker only when JMAP is explicitly enabled.
-# Fail closed (leave the unit disabled/stopped) when doveconf fails or reports
-# jmap_enabled = no.
+# Enable/restart or disable/stop the JMAP HTTP worker according to doveconf.
+# Fail closed (disable and stop) when doveconf fails or jmap_enabled != yes.
 set -e
 
 SERVICE=dovecot-jmap-http.service
@@ -18,12 +17,23 @@ if [ "${1:-}" = "configure" ]; then
     fi
     if jmap_enabled; then
         if command -v deb-systemd-helper >/dev/null 2>&1; then
-            deb-systemd-helper enable "$SERVICE" >/dev/null
+            # reenable recreates the wants symlink even if an earlier configure
+            # disabled the unit (deb-systemd-helper enable only acts once).
+            deb-systemd-helper reenable "$SERVICE" >/dev/null
         fi
         if command -v deb-systemd-invoke >/dev/null 2>&1; then
-            deb-systemd-invoke start "$SERVICE" >/dev/null
+            # restart (re)starts an inactive enabled unit and restarts a running
+            # one so upgrades and configuration changes take effect; honours
+            # policy-rc.d.
+            deb-systemd-invoke restart "$SERVICE" >/dev/null
         fi
-    elif command -v deb-systemd-helper >/dev/null 2>&1; then
-        deb-systemd-helper disable "$SERVICE" >/dev/null || true
+    else
+        if command -v deb-systemd-invoke >/dev/null 2>&1; then
+            # Stop first: the worker reads jmap_enabled only at startup.
+            deb-systemd-invoke stop "$SERVICE" >/dev/null
+        fi
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            deb-systemd-helper disable "$SERVICE" >/dev/null || true
+        fi
     fi
 fi

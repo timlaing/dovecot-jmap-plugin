@@ -48,11 +48,12 @@ loopback).
 `/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf`, ordered
 `After=dovecot.service` with `Wants=dovecot.service` and `Restart=on-failure`.
 
-The unit ships disabled. On install or upgrade, `postinst` checks
-`doveconf jmap_enabled`:
+Enablement follows `doveconf jmap_enabled` rather than being enabled
+unconditionally. On install, upgrade or `dpkg-reconfigure`, `postinst` checks:
 
-- `jmap_enabled = no` (default): the unit stays disabled and stopped.
-- `jmap_enabled = yes`: `postinst` enables and starts the unit.
+- `jmap_enabled = no`: `postinst` stops and disables the unit.
+- `jmap_enabled = yes`: `postinst` enables and (re)starts the unit, so binary
+  upgrades and configuration changes take effect.
 
 On removal, `prerm` stops and disables the unit; `postrm` purges the
 `deb-systemd-helper` state. To enable JMAP later, edit
@@ -125,6 +126,18 @@ in a plain-HTTP `server {}`. The snippet forwards `Host`, `X-Real-IP`,
 `X-Forwarded-For` and `X-Forwarded-Proto`, uses HTTP/1.1, and disables
 buffering, caching and the `Connection` header on `/jmap/eventsource/` so SSE
 streams. Both proxy timeouts exceed the maximum `jmap_io_timeout_msecs`.
+
+Both snippets assume `jmap_url_prefix = /jmap/` (the compiled default). If you
+set a custom `jmap_url_prefix`, update the proxied paths in your copy of the
+snippet:
+
+- Apache: the `ProxyPass`/`ProxyPassReverse` paths for `/.well-known/jmap` and
+  `/jmap/`, plus `<Location /jmap/eventsource/>` and its target URL.
+- nginx: `location = /.well-known/jmap`, `location /jmap/` and
+  `location /jmap/eventsource/`.
+
+`/.well-known/jmap` must remain proxied because it redirects to
+`${jmap_url_prefix}session`.
 
 Use the [development container](development/testing.md) for all build and test
 work. Configure the listener, TLS termination and authentication before setting

@@ -161,16 +161,25 @@ sed -i '/^# synthetic-conffile-upgrade-marker$/d' "$CONFFILE"
 cp "$CONFFILE" "$TMPDIR/95-jmap.conf.orig"
 CONFFILE_SAVED=1
 
-# Default install (jmap_enabled = no) must fail closed: no unit enablement,
-# no enabled Apache/nginx includes, and valid default web-server configs.
-[[ "$(doveconf jmap_enabled)" == 'jmap_enabled = no' ]] || \
-  die 'default install did not keep jmap_enabled = no'
-if DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
-   deb-systemd-helper is-enabled dovecot-jmap-http.service >/dev/null 2>&1; then
-  die 'systemd unit enabled with jmap_enabled = no'
+# Fresh-install unit enablement must follow the effective doveconf policy
+# (the packaged conffile default is owned by the conffile policy, not by this
+# script): assert enablement matches jmap_enabled, and that no web-server
+# config is auto-enabled.
+policy_enabled="$(doveconf jmap_enabled)"
+if [[ "$policy_enabled" == 'jmap_enabled = yes' ]]; then
+  DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
+    deb-systemd-helper is-enabled dovecot-jmap-http.service >/dev/null 2>&1 || \
+    die 'systemd unit not enabled although jmap_enabled = yes'
+  [[ -L /etc/systemd/system/multi-user.target.wants/dovecot-jmap-http.service ]] || \
+    die 'unit wants symlink missing with jmap_enabled = yes'
+else
+  if DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
+     deb-systemd-helper is-enabled dovecot-jmap-http.service >/dev/null 2>&1; then
+    die "systemd unit enabled although $policy_enabled"
+  fi
+  [[ ! -e /etc/systemd/system/multi-user.target.wants/dovecot-jmap-http.service ]] || \
+    die "unit wants symlink present although $policy_enabled"
 fi
-[[ ! -e /etc/systemd/system/multi-user.target.wants/dovecot-jmap-http.service ]] || \
-  die 'unit wants symlink present with jmap_enabled = no'
 
 [[ -f "$UNIT" ]] || die "missing $UNIT"
 systemd-analyze verify "$UNIT" >/dev/null
@@ -395,31 +404,143 @@ for base in https://127.0.0.1:18443 https://127.0.0.1:19443; do
   grep -q 'event: state' <<< "$sse" || die "$base SSE stream was not proxied"
 done
 for base in http://127.0.0.1:18080 http://127.0.0.1:18081; do
-  code="$(probe "$base/.well-known/jmap" || true)"
-  [[ "$code" != '302' && "$code" != '200' ]] || \
-    die "plain-HTTP listener $base proxied JMAP"
+  for path in '/.well-known/jmap' '/jmap/session'; do
+    # Require a successful local response with an expected non-JMAP status;
+    # curl failure (000) or 502 must never count as "not exposed".
+    code="$(timeout 15 curl --basic --netrc-file "$TMPDIR/netrc" -sS \
+      -o "$TMPDIR/plain-response" -w '%{http_code}' "$base$path")" || \
+      die "plain-HTTP listener $base$path failed to respond"
+    [[ "$code" == '404' || "$code" == '403' ]] || \
+      die "plain-HTTP listener $base$path returned unexpected status $code"
+    ! grep -q '"username":"alice"' "$TMPDIR/plain-response" || \
+      die "plain-HTTP listener $base$path returned a JMAP session"
+  done
 done
 
-# Explicitly enabling JMAP must enable the unit; disabling must undo it.
+# Release the synthetic proxies/worker so the packaged unit can own 127.0.0.1:8080.
+nginx -c "$TMPDIR/nginx.conf" -p "$TMPDIR" -s stop
+NGINX_STARTED=0
+apache2ctl -f "$TMPDIR/apache.conf" -k stop >/dev/null
+APACHE_STARTED=0
+kill -TERM "$WORKER"
+wait "$WORKER"
+WORKER=""
+doveadm -c "$TMPDIR/dovecot.conf" stop >/dev/null 2>&1 || true
+DOVECOT_STARTED=0
+
+# Maintainer-script skeleton assertions (functional systemd checks follow when
+# systemd is PID 1; otherwise those active-state checks are explicitly skipped).
+POSTINST=/var/lib/dpkg/info/dovecot-jmap-plugin.postinst
+PRERM=/var/lib/dpkg/info/dovecot-jmap-plugin.prerm
+# shellcheck disable=SC2016 # maintainer-script variables are literal text
+{
+  grep -q 'deb-systemd-helper reenable "$SERVICE"' "$POSTINST" || \
+    die 'postinst does not reenable the unit on the enabled path'
+  grep -q 'deb-systemd-invoke restart "$SERVICE"' "$POSTINST" || \
+    die 'postinst does not restart the unit on the enabled path'
+  grep -q 'deb-systemd-invoke stop "$SERVICE"' "$POSTINST" || \
+    die 'postinst does not stop the unit on the non-enabled path'
+  grep -q 'deb-systemd-invoke stop "$SERVICE"' "$PRERM" || \
+    die 'prerm does not stop the unit on removal'
+}
+
+systemd_running=0
+if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
+  systemd_running=1
+fi
+WANTS=/etc/systemd/system/multi-user.target.wants/dovecot-jmap-http.service
+
+assert_unit_enabled() {
+  DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
+    deb-systemd-helper is-enabled dovecot-jmap-http.service >/dev/null 2>&1 || \
+    die 'systemd unit not enabled'
+  [[ -L "$WANTS" ]] || die 'unit wants symlink missing'
+}
+
+assert_unit_disabled() {
+  if DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
+     deb-systemd-helper is-enabled dovecot-jmap-http.service >/dev/null 2>&1; then
+    die 'systemd unit remained enabled'
+  fi
+  [[ ! -e "$WANTS" ]] || die 'unit wants symlink still present'
+}
+
+assert_unit_stopped() {
+  if [[ "$systemd_running" -ne 1 ]]; then
+    printf 'SKIP systemd active-state check (systemd is not PID 1)\n'
+    return
+  fi
+  if systemctl is-active --quiet dovecot-jmap-http.service; then
+    die 'systemd unit still active after jmap_enabled = no'
+  fi
+  if curl -s -o /dev/null --max-time 2 http://127.0.0.1:8080/jmap/; then
+    die 'worker still serving requests on loopback listener after disabled'
+  fi
+}
+
+assert_unit_active() {
+  if [[ "$systemd_running" -ne 1 ]]; then
+    printf 'SKIP systemd active-state check (systemd is not PID 1)\n'
+    return
+  fi
+  systemctl is-active --quiet dovecot-jmap-http.service || \
+    die 'systemd unit not active after jmap_enabled = yes'
+  for _ in $(seq 1 30); do
+    if curl -s -o /dev/null --max-time 2 http://127.0.0.1:8080/jmap/; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  die 'enabled worker did not bind loopback listener 127.0.0.1:8080'
+}
+
+postinst_configure() {
+  DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$POSTINST" configure
+}
+
+# en -> dis -> en regression: deb-systemd-helper enable only acts once, so
+# reenable is required to restore the wants symlink after a prior disable.
 printf 'jmap_enabled = yes\n' >> "$CONFFILE"
 [[ "$(doveconf jmap_enabled)" == 'jmap_enabled = yes' ]] || \
   die 'synthetic jmap_enabled = yes was not picked up by doveconf'
-DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
-  /var/lib/dpkg/info/dovecot-jmap-plugin.postinst configure
-DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
-  deb-systemd-helper is-enabled dovecot-jmap-http.service >/dev/null || \
-  die 'postinst did not enable the unit when jmap_enabled = yes'
-[[ -L /etc/systemd/system/multi-user.target.wants/dovecot-jmap-http.service ]] || \
-  die 'unit wants symlink missing after enabling JMAP'
+postinst_configure
+assert_unit_enabled
+assert_unit_active
+if [[ "$systemd_running" -eq 1 ]]; then
+  pid_before="$(systemctl show -p MainPID --value dovecot-jmap-http.service)"
+  postinst_configure
+  pid_after="$(systemctl show -p MainPID --value dovecot-jmap-http.service)"
+  [[ "$pid_before" != "$pid_after" && "$pid_after" != '0' ]] || \
+    die 'enabled postinst configure did not restart a running worker'
+  assert_unit_active
+else
+  printf 'SKIP systemd restart/MainPID check (systemd is not PID 1)\n'
+fi
+
+printf 'jmap_enabled = no\n' >> "$CONFFILE"
+[[ "$(doveconf jmap_enabled)" == 'jmap_enabled = no' ]] || \
+  die 'synthetic jmap_enabled = no was not picked up by doveconf'
+postinst_configure
+assert_unit_disabled
+assert_unit_stopped
+
+printf 'jmap_enabled = yes\n' >> "$CONFFILE"
+[[ "$(doveconf jmap_enabled)" == 'jmap_enabled = yes' ]] || \
+  die 'synthetic jmap_enabled = yes was not restored by doveconf'
+postinst_configure
+assert_unit_enabled
+assert_unit_active
 
 cp "$TMPDIR/95-jmap.conf.orig" "$CONFFILE"
-DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
-  /var/lib/dpkg/info/dovecot-jmap-plugin.postinst configure
-if DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
-   deb-systemd-helper is-enabled dovecot-jmap-http.service >/dev/null 2>&1; then
-  die 'unit remained enabled after jmap_enabled was reset'
+postinst_configure
+if [[ "$(doveconf jmap_enabled)" == 'jmap_enabled = yes' ]]; then
+  assert_unit_enabled
+else
+  assert_unit_disabled
+  assert_unit_stopped
 fi
-DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin \
-  /var/lib/dpkg/info/dovecot-jmap-plugin.prerm remove
+DPKG_MAINTSCRIPT_PACKAGE=dovecot-jmap-plugin "$PRERM" remove
+assert_unit_disabled
+assert_unit_stopped
 
 printf 'PASS package checks: CI 0.0.0, CalVer 2026.12.0, conffile preservation, systemd unit, Apache/nginx snippets\n'

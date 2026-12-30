@@ -73,17 +73,19 @@ header set or reflect origins the worker rejected.
 
 The Debian package installs `dovecot-jmap-http.service`, which starts
 `/usr/lib/dovecot/dovecot-jmap-http -c /etc/dovecot/dovecot.conf` after
-`dovecot.service`. Its `postinst` script enables/starts the unit only when
-`doveconf jmap_enabled` reports `yes`; with the default `no` it stays disabled
-and stopped, and `prerm` stops/disables it on removal.
+`dovecot.service`. Its `postinst` script enables and (re)starts the unit when
+`doveconf jmap_enabled` reports `yes`, and stops and disables it when `no`;
+`prerm` stops/disables it on removal.
 
 The Apache and nginx snippets are Debian conffiles installed disabled in
 `/etc/apache2/conf-available/dovecot-jmap-proxy.conf` and
 `/etc/nginx/snippets/dovecot-jmap-proxy.conf`. Both target
-`http://127.0.0.1:8080` and should be included only inside a TLS
-`<VirtualHost>` / `server {}`; see [Installation](installation.md). If you
-override `jmap_listen` or `jmap_port`, update your included proxy target to
-match. Keep `jmap_allow_plain_auth = no` unless a trusted TLS proxy terminates
+`http://127.0.0.1:8080` and assume `jmap_url_prefix = /jmap/`; include them
+only inside a TLS `<VirtualHost>` / `server {}`; see
+[Installation](installation.md). If you override `jmap_listen`, `jmap_port` or
+`jmap_url_prefix`, update your included proxy target and proxied paths to match
+(the `/.well-known/jmap` redirect points to `${jmap_url_prefix}session`).
+Keep `jmap_allow_plain_auth = no` unless a trusted TLS proxy terminates
 connections for a non-loopback listener.
 
 `jmap_io_timeout_msecs` defaults to `30000` ms (maximum `300000` ms). The
