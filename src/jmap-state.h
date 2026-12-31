@@ -31,6 +31,13 @@ void jmap_state_journal_put(const char *state_dir, const char *account_id,
 			    const char *state,
 			    const char *const *ids, unsigned int count);
 
+int jmap_state_journal_get_query(pool_t pool, const char *state_dir,
+				 const char *account_id, const char *state,
+				 ARRAY_TYPE(const_string) *ids_r);
+void jmap_state_journal_put_query(const char *state_dir,
+				  const char *account_id, const char *state,
+				  const char *const *ids, unsigned int count);
+
 void jmap_state_add_changes(struct json_tree_node *args,
 			   ARRAY_TYPE(const_string) *old_ids,
 			   ARRAY_TYPE(const_string) *new_ids,

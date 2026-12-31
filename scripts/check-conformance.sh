@@ -177,9 +177,9 @@ stop_fixture() {
 # category:minimum-passing-tests
 CATEGORIES=(
   "core:38"
-  "binary:8"
-  "mailbox:29"
-  "email:83"
+  "binary:9"
+  "mailbox:34"
+  "email:114"
   "thread:2"
   "identity:3"
   "submission:5"

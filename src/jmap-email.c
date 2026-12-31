@@ -548,6 +548,59 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 	return tree;
 }
 
+static int jmap_str_cmp(const char *const *a, const char *const *b)
+{
+	return strcmp(*a, *b);
+}
+
+static const char *jmap_sorted_list_str(ARRAY_TYPE(const_string) *arr)
+{
+	const char *const *v;
+	unsigned int count;
+	string_t *out = t_str_new(256);
+
+	array_sort(arr, jmap_str_cmp);
+	v = array_get(arr, &count);
+	for (unsigned int i = 0; i < count; i++) {
+		if (i > 0)
+			str_append_c(out, ',');
+		str_append(out, v[i]);
+	}
+	return str_c(out);
+}
+
+void jmap_email_state_entries(pool_t pool,
+	const ARRAY_TYPE(jmap_email_record) *records,
+	ARRAY_TYPE(const_string) *entries_r)
+{
+	const struct jmap_email_record *rec;
+	unsigned int i, count = array_count(records);
+
+	p_array_init(entries_r, pool, count);
+	for (i = 0; i < count; i++) {
+		ARRAY_TYPE(const_string) mailboxes, keywords;
+		const char *entry;
+
+		rec = array_idx(records, i);
+		t_array_init(&mailboxes, array_count(&rec->mailbox_ids));
+		t_array_init(&keywords, array_count(&rec->keywords));
+		for (unsigned int j = 0;
+		     j < array_count(&rec->mailbox_ids); j++)
+			array_append(&mailboxes,
+				array_idx(&rec->mailbox_ids, j), 1);
+		for (unsigned int j = 0; j < array_count(&rec->keywords); j++)
+			array_append(&keywords,
+				array_idx(&rec->keywords, j), 1);
+		entry = t_strdup_printf("%s:%"PRIuUOFF_T":%ld:%s:%s:%s",
+			rec->id, rec->size, (long)rec->received_at,
+			rec->thread_id == NULL ? "" : rec->thread_id,
+			jmap_sorted_list_str(&keywords),
+			jmap_sorted_list_str(&mailboxes));
+		entry = p_strdup(pool, entry);
+		array_append(entries_r, &entry, 1);
+	}
+}
+
 static struct jmap_email_record *
 jmap_email_find_or_add(ARRAY_TYPE(jmap_email_record) *records,
 		       pool_t pool, const char *id)
@@ -603,8 +656,15 @@ static void jmap_collect_headers(struct mail *mail, pool_t pool,
 				    strcmp(wanted[i], "Bcc") == 0)
 					rec->bcc = p_strdup(pool, val);
 				if (rec->date == NULL &&
-				    strcmp(wanted[i], "Date") == 0)
+				    strcmp(wanted[i], "Date") == 0) {
+					time_t ts = 0;
+					int tz = 0;
 					rec->date = p_strdup(pool, val);
+					if (message_date_parse(
+						(const unsigned char *)val,
+						strlen(val), &ts, &tz))
+						rec->sent_at = ts;
+				}
 				if (rec->message_id == NULL &&
 				    strcmp(wanted[i], "Message-ID") == 0)
 					rec->message_id = p_strdup(pool, val);
@@ -726,9 +786,7 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 		t = mailbox_transaction_begin(box, 0, __func__);
 		sctx = mailbox_search_init(t, sargs, NULL, MAIL_FETCH_MESSAGE_PARTS, NULL);
 		while (mailbox_search_next(sctx, &mail)) {
-			const char *id, *blob_id, *thread_src;
-			const char *const *dispositions = NULL;
-	(void)dispositions;
+			const char *id, *blob_id;
 			time_t received = 0;
 			uoff_t size = 0;
 
@@ -740,18 +798,29 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 			blob_id = p_strdup(pool, jmap_email_blob_id_from_guid(guid));
 			rec = jmap_email_find_or_add(records_r, pool, id);
 			array_append(&rec->mailbox_ids, &mbox->id, 1);
-			if (rec->blob_id == NULL) {
+			if (rec->blob_id == NULL)
 				rec->blob_id = blob_id;
-				thread_src = rec->message_id == NULL ? guid :
-					rec->message_id;
-				rec->thread_id = p_strdup(pool,
-					jmap_sha256_prefix(thread_src, "th_", 32));
-			}
 			if (mail_get_received_date(mail, &received) == 0)
 				rec->received_at = received;
 			if (mail_get_virtual_size(mail, &size) == 0)
 				rec->size = size;
 			jmap_collect_headers(mail, pool, rec);
+			if (rec->sent_at == 0)
+				rec->sent_at = rec->received_at;
+			if (rec->thread_id == NULL) {
+				const char *src = rec->references == NULL ?
+					(rec->in_reply_to == NULL ?
+					 (rec->message_id == NULL ? guid :
+					  rec->message_id) :
+					 rec->in_reply_to) : rec->references;
+				const char *lt = strchr(src, '<');
+				const char *gt = lt == NULL ? NULL :
+					strchr(lt + 1, '>');
+				if (lt != NULL && gt != NULL)
+					src = t_strndup(lt, (size_t)(gt - lt + 1));
+				rec->thread_id = p_strdup(pool,
+					jmap_sha256_prefix(src, "th_", 32));
+			}
 			keywords = mail_get_keywords(mail);
 			if (keywords != NULL) {
 				unsigned int k;
@@ -800,6 +869,68 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 		mail_search_args_deinit(sargs);
 		mail_search_args_unref(&sargs);
 		mailbox_free(&box);
+	}
+	/* Copies of the same RFC 5322 message in different mailboxes may get
+	   distinct Dovecot GUIDs; RFC 8621 requires a single Email object with
+	   all of its mailboxIds. */
+	{
+		ARRAY_TYPE(jmap_email_record) unique;
+
+		p_array_init(&unique, pool, array_count(records_r));
+		for (i = 0; i < array_count(records_r); i++) {
+			struct jmap_email_record *r =
+				array_idx_modifiable(records_r, i);
+			bool merged = FALSE;
+
+			if (r->message_id != NULL) {
+				const char *key = t_strdup_printf(
+					"%s|%s|%ld|%"PRIuUOFF_T"|%s",
+					r->message_id,
+					r->subject == NULL ? "" : r->subject,
+					(long)r->sent_at, r->size,
+					r->body_value == NULL ? "" :
+					r->body_value);
+				unsigned int j;
+				for (j = 0; j < array_count(&unique); j++) {
+					struct jmap_email_record *u =
+						array_idx_modifiable(&unique, j);
+					const char *ukey;
+					if (u->message_id == NULL)
+						continue;
+					ukey = t_strdup_printf(
+						"%s|%s|%ld|%"PRIuUOFF_T"|%s",
+						u->message_id,
+						u->subject == NULL ? "" :
+						u->subject,
+						(long)u->sent_at, u->size,
+						u->body_value == NULL ? "" :
+						u->body_value);
+					if (strcmp(ukey, key) != 0)
+						continue;
+					for (unsigned int k = 0;
+					     k < array_count(&r->mailbox_ids);
+					     k++) {
+						const char *mb = *array_idx(
+							&r->mailbox_ids, k);
+						array_append(&u->mailbox_ids,
+							     &mb, 1);
+					}
+					for (unsigned int k = 0;
+					     k < array_count(&r->keywords);
+					     k++) {
+						const char *kw = *array_idx(
+							&r->keywords, k);
+						array_append(&u->keywords,
+							     &kw, 1);
+					}
+					merged = TRUE;
+					break;
+				}
+			}
+			if (!merged)
+				array_append(&unique, r, 1);
+		}
+		*records_r = unique;
 	}
 	return 0;
 }

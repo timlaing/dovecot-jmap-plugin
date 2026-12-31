@@ -431,7 +431,8 @@ def test_z_email_changes_and_query_changes_branches(env):
     assert eqc0[1]["canCalculateChanges"] is True
     assert eqcsame[1]["oldQueryState"] == state
     assert "cannotCalculateChanges" in eqcbad[1]["type"]
-    assert "cannotCalculateChanges" in eqcf[1]["type"]
+    assert eqcf[1]["canCalculateChanges"] is True
+    assert isinstance(eqcf[1]["total"], int)
     assert "invalidRequest" in eqcfbad[1]["type"]
 
     status, body = env.post(
@@ -988,3 +989,115 @@ def test_z_read_methods_wrong_argument_types(env):
     assert "cannotCalculateChanges" in types["mbqc2"]
     for call_id in ("mbc1", "mbc2", "mbq1", "mbqc1", "emc1", "emq1", "thg1", "emg1"):
         assert "serverError" not in types[call_id], (call_id, types[call_id])
+
+
+def test_z_email_query_sort_collapse_and_query_changes(env):
+    inbox = _inbox_id(env)
+    raw1 = (
+        "From: a@example.invalid\r\nTo: t@example.invalid\r\n"
+        "Subject: Sort Alpha\r\nDate: Mon, 28 Dec 2026 10:00:00 +0000\r\n"
+        "Message-ID: <sort-1@example.invalid>\r\n\r\nshort body\r\n"
+    )
+    raw2 = (
+        "From: b@example.invalid\r\nTo: t@example.invalid\r\n"
+        "Subject: Sort Beta\r\nDate: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        "Message-ID: <sort-2@example.invalid>\r\n"
+        "In-Reply-To: <sort-1@example.invalid>\r\n\r\na longer body\r\n"
+    )
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/import",
+                {
+                    "emails": {
+                        "i1": {"mailboxIds": {inbox: True}, "raw": raw1},
+                        "i2": {"mailboxIds": {inbox: True}, "raw": raw2},
+                    }
+                },
+                "imp",
+            ],
+            ["Mailbox/query", {"sort": [{"property": "name", "isAscending": True}]}, "msort"],
+            [
+                "Mailbox/query",
+                {"sort": [{"property": "sortOrder", "isAscending": True}]},
+                "mstorder",
+            ],
+        ],
+    )
+    assert status == 200
+    imp, msort, mstorder = body["methodResponses"]
+    assert "created" in imp[1]
+    assert isinstance(msort[1]["total"], int)
+    assert isinstance(mstorder[1]["total"], int)
+
+    props = [
+        "receivedAt",
+        "sentAt",
+        "size",
+        "subject",
+        "from",
+        "to",
+        "id",
+        "hasAttachment",
+        "hasKeyword",
+    ]
+    calls = []
+    for i, prop in enumerate(props):
+        crit = {"property": prop, "isAscending": i % 2 == 0}
+        if prop == "hasKeyword":
+            crit["keyword"] = "$flagged"
+        calls.append(["Email/query", {"sort": [crit]}, "s" + str(i)])
+    calls.extend(
+        [
+            [
+                "Email/query",
+                {
+                    "sort": [{"property": "subject", "isAscending": False}],
+                    "collapseThreads": True,
+                    "calculateTotal": True,
+                },
+                "collapsed",
+            ],
+            [
+                "Email/query",
+                {
+                    "sort": [{"property": "subject", "isAscending": False}],
+                    "collapseThreads": False,
+                    "calculateTotal": True,
+                },
+                "expanded",
+            ],
+        ]
+    )
+    status, body = env.post(ALL_CAPS, calls)
+    assert status == 200
+    responses = {r[2]: r[1] for r in body["methodResponses"]}
+    for i in range(len(props)):
+        assert isinstance(responses["s" + str(i)]["total"], int)
+    assert responses["collapsed"]["total"] < responses["expanded"]["total"]
+    collapsed_ids = responses["collapsed"]["ids"]
+    status, body = env.post(
+        ALL_CAPS,
+        [["Email/get", {"ids": collapsed_ids, "properties": ["threadId"]}, "g"]],
+    )
+    assert status == 200
+    threads = [e["threadId"] for e in body["methodResponses"][0][1]["list"]]
+    assert len(threads) == len(set(threads))
+
+    qargs = {
+        "filter": {"field": "subject", "operator": "contains", "value": "Sort"},
+        "sort": [{"property": "sentAt", "isAscending": True}],
+        "collapseThreads": True,
+    }
+    status, body = env.post(ALL_CAPS, [["Email/query", qargs, "q"]])
+    assert status == 200
+    assert body["methodResponses"][0][1]["canCalculateChanges"] is True
+    qstate = body["methodResponses"][0][1]["queryState"]
+    changes_args = dict(qargs, sinceQueryState=qstate)
+    status, body = env.post(ALL_CAPS, [["Email/queryChanges", changes_args, "qc"]])
+    assert status == 200
+    qc = body["methodResponses"][0][1]
+    assert qc["oldQueryState"] == qstate
+    assert qc["added"] == []
+    assert qc["removed"] == []

@@ -103,9 +103,9 @@ const char *jmap_state_compute(pool_t pool, const char *kind,
 }
 
 static const char *state_dir_path(const char *state_dir,
-				  const char *account_id)
+				  const char *account_id, const char *subdir)
 {
-	return t_strconcat(state_dir, "/jmap-state/",
+	return t_strconcat(state_dir, "/", subdir, "/",
 			   jmap_state_account_hash(account_id), NULL);
 }
 
@@ -141,9 +141,10 @@ static void state_journal_expire(const char *dir)
 	}
 }
 
-int jmap_state_journal_get(pool_t pool, const char *state_dir,
-			   const char *account_id, const char *state,
-			   ARRAY_TYPE(const_string) *ids_r)
+static int state_journal_get(pool_t pool, const char *state_dir,
+			     const char *account_id, const char *state,
+			     const char *subdir,
+			     ARRAY_TYPE(const_string) *ids_r)
 {
 	const char *path, *line;
 	char *buf;
@@ -154,7 +155,7 @@ int jmap_state_journal_get(pool_t pool, const char *state_dir,
 	if (state_dir == NULL || !jmap_state_is_valid(state) ||
 	    strchr(state, '/') != NULL)
 		return -1;
-	path = t_strconcat(state_dir_path(state_dir, account_id), "/",
+	path = t_strconcat(state_dir_path(state_dir, account_id, subdir), "/",
 			   state, NULL);
 	fd = open(path, O_RDONLY);
 	if (fd < 0)
@@ -197,11 +198,27 @@ int jmap_state_journal_get(pool_t pool, const char *state_dir,
 	return 0;
 }
 
-void jmap_state_journal_put(const char *state_dir, const char *account_id,
-			    const char *state,
-			    const char *const *ids, unsigned int count)
+int jmap_state_journal_get(pool_t pool, const char *state_dir,
+			   const char *account_id, const char *state,
+			   ARRAY_TYPE(const_string) *ids_r)
 {
-	const char *dir = state_dir_path(state_dir, account_id);
+	return state_journal_get(pool, state_dir, account_id, state,
+				 "jmap-state", ids_r);
+}
+
+int jmap_state_journal_get_query(pool_t pool, const char *state_dir,
+				 const char *account_id, const char *state,
+				 ARRAY_TYPE(const_string) *ids_r)
+{
+	return state_journal_get(pool, state_dir, account_id, state,
+				 "jmap-query", ids_r);
+}
+
+static void state_journal_put(const char *state_dir, const char *account_id,
+			      const char *state, const char *subdir,
+			      const char *const *ids, unsigned int count)
+{
+	const char *dir = state_dir_path(state_dir, account_id, subdir);
 	const char *path, *tmp;
 	string_t *buf = t_str_new(4096);
 	unsigned int i;
@@ -209,7 +226,7 @@ void jmap_state_journal_put(const char *state_dir, const char *account_id,
 
 	if (state_dir == NULL || !jmap_state_is_valid(state))
 		return;
-	(void)mkdir(t_strconcat(state_dir, "/jmap-state", NULL), 0700);
+	(void)mkdir(t_strconcat(state_dir, "/", subdir, NULL), 0700);
 	if (jmap_private_dir_ensure(dir) < 0)
 		return;
 	state_journal_expire(dir);
@@ -239,6 +256,22 @@ void jmap_state_journal_put(const char *state_dir, const char *account_id,
 	}
 	if (close(fd) < 0 || rename(tmp, path) < 0)
 		(void)unlink(tmp);
+}
+
+void jmap_state_journal_put(const char *state_dir, const char *account_id,
+			    const char *state,
+			    const char *const *ids, unsigned int count)
+{
+	state_journal_put(state_dir, account_id, state, "jmap-state",
+			  ids, count);
+}
+
+void jmap_state_journal_put_query(const char *state_dir,
+				  const char *account_id, const char *state,
+				  const char *const *ids, unsigned int count)
+{
+	state_journal_put(state_dir, account_id, state, "jmap-query",
+			  ids, count);
 }
 
 void jmap_state_add_changes(struct json_tree_node *args,

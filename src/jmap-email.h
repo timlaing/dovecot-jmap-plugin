@@ -36,6 +36,7 @@ struct jmap_email_record {
 	const char *in_reply_to;
 	const char *references;
 	time_t received_at;
+	time_t sent_at;
 	uoff_t size;
 	bool has_attachment;
 	bool body_truncated;
@@ -62,6 +63,10 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 int jmap_email_list(struct mail_user *user, pool_t pool,
 		    ARRAY_TYPE(jmap_email_record) *records_r,
 		    const char **error_r);
+
+void jmap_email_state_entries(pool_t pool,
+	const ARRAY_TYPE(jmap_email_record) *records,
+	ARRAY_TYPE(const_string) *entries_r);
 
 void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 			    const struct json_tree_node *args,
