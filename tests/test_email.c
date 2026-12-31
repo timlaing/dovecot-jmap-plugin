@@ -76,6 +76,26 @@ int main(void)
 		array_append(&rec.header_names, &name, 1);
 		array_append(&rec.header_values, &val, 1);
 	}
+	{
+		const char *name = "From", *val = "Sender <synthetic@example.invalid>";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
+	{
+		const char *name = "Message-ID", *val = "<mid@example.invalid>";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
+	{
+		const char *name = "Date", *val = "Mon, 28 Dec 2026 12:00:00 +0000";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
+	{
+		const char *name = "List-Unsubscribe", *val = "<https://example.invalid/unsub>";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
 	tree = jmap_email_serialize(&rec);
 	if (tree == NULL) {
 		fprintf(stderr, "Email serialization failed\n");
@@ -139,9 +159,40 @@ int main(void)
 		    strstr(text, "\"isUTF8\":true") == NULL ||
 		    strstr(text, "\"isTruncated\":true") == NULL ||
 		    strstr(text, "\"value\":\"Synthetic \"") == NULL ||
-		    strstr(text, "\"header:Subject:asText\":[{") == NULL ||
+		    strstr(text, "\"header:Subject:asText\":\"Synthetic subject\"") == NULL ||
 		    strstr(text, "\"threadId\"") != NULL) {
 			fprintf(stderr, "invalid filtered Email JSON: %s\n", text);
+			json_tree_unref(&tree);
+			json_tree_unref(&props_tree);
+			return 1;
+		}
+		json_tree_unref(&tree);
+		json_tree_unref(&props_tree);
+	}
+	{
+		static const char *hdr_props_json =
+			"[\"header:Subject:asText\",\"header:From:asAddresses\","
+			"\"header:Message-ID:asMessageIds\",\"header:Date:asDate\","
+			"\"header:List-Unsubscribe:asURLs\","
+			"\"header:From:asGroupedAddresses\",\"header:Subject\"]";
+		struct json_tree *props_tree = NULL;
+		if (!jmap_json_parse(hdr_props_json, strlen(hdr_props_json),
+				     &props_tree, NULL))
+			return 1;
+		tree = jmap_email_serialize_filtered(&rec,
+			json_tree_get_root(props_tree), NULL, FALSE, 0);
+		if (tree == NULL) {
+			json_tree_unref(&props_tree);
+			return 1;
+		}
+		text = jmap_json_to_text(tree);
+		if (strstr(text, "\"header:From:asAddresses\":[{") == NULL ||
+		    strstr(text, "\"header:Message-ID:asMessageIds\":[") == NULL ||
+		    strstr(text, "\"header:Date:asDate\":\"Mon, 28 Dec") == NULL ||
+		    strstr(text, "\"header:List-Unsubscribe:asURLs\":[") == NULL ||
+		    strstr(text, "\"header:From:asGroupedAddresses\":[{") == NULL ||
+		    strstr(text, "\"header:Subject\":\"Synthetic subject\"") == NULL) {
+			fprintf(stderr, "invalid header form JSON: %s\n", text);
 			json_tree_unref(&tree);
 			json_tree_unref(&props_tree);
 			return 1;
