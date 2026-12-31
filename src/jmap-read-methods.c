@@ -42,14 +42,28 @@ static const char *jmap_arg_str(const struct json_tree_node *args,
 	return jmap_json_str(jmap_json_member(args, key));
 }
 
+static bool jmap_arg_number(const struct json_tree_node *node, intmax_t *val_r)
+{
+	const char *str;
+
+	if (node == NULL || !json_tree_node_is_number(node))
+		return FALSE;
+	if (json_tree_node_get_intmax(node, val_r) == 0)
+		return TRUE;
+	str = json_node_as_str(json_tree_node_get(node));
+	if (str == NULL || str[0] == '\0')
+		return FALSE;
+	return strtoimax(str, NULL, 10) != 0 || strcmp(str, "0") == 0 ?
+		(*val_r = strtoimax(str, NULL, 10), TRUE) : FALSE;
+}
+
 static unsigned int jmap_arg_uint(const struct json_tree_node *args,
 				  const char *key, unsigned int def)
 {
 	const struct json_tree_node *node = jmap_json_member(args, key);
 	intmax_t val;
 
-	if (node == NULL || !json_tree_node_is_number(node) ||
-	    json_tree_node_get_intmax(node, &val) < 0 || val < 0)
+	if (!jmap_arg_number(node, &val) || val < 0 || val > UINT_MAX)
 		return def;
 	return (unsigned int)val;
 }
@@ -60,9 +74,8 @@ static int jmap_arg_int(const struct json_tree_node *args,
 	const struct json_tree_node *node = jmap_json_member(args, key);
 	intmax_t val;
 
-	if (node == NULL || !json_tree_node_is_number(node) ||
-	    json_tree_node_get_intmax(node, &val) < 0 ||
-	    val < -1000000 || val > 1000000)
+	if (!jmap_arg_number(node, &val) ||
+	    val < INT_MIN || val > INT_MAX)
 		return def;
 	return (int)val;
 }
