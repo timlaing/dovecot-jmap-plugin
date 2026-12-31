@@ -135,6 +135,7 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 		struct jmap_filter_node *const *np;
 		struct jmap_filter_node *root;
 		unsigned int count, i;
+		bool recognized = json_tree_node_get_child_count(filter) == 0;
 
 		t_array_init(&nodes, 4);
 		for (child = json_tree_node_get_child(filter); child != NULL;
@@ -280,6 +281,7 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 					strcmp(val, "true") == 0);
 			}
 			array_append(&nodes, &cond, 1);
+			recognized = TRUE;
 		}
 		if (jmap_json_member(filter, "field") != NULL) {
 			field = jmap_json_str(jmap_json_member(filter,
@@ -309,6 +311,10 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 		}
 		np = array_get(&nodes, &count);
 		if (count == 0) {
+			if (!recognized) {
+				ctx->error = "invalid FilterCondition";
+				return FALSE;
+			}
 			/* RFC 8621 section 4.4.1: an empty FilterCondition matches
 			   every email. */
 			--ctx->depth;
@@ -738,9 +744,9 @@ void jmap_search_snippet_get_handler(const struct jmap_dispatch_ctx *ctx,
 	unsigned int i;
 
 	memset(&fctx, 0, sizeof(fctx));
-	if (!jmap_filter_parse(jmap_json_member(args, "filter"),
-			       pool_datastack_create(), &filter, &fctx) ||
-	    filter == NULL) {
+	if (jmap_json_member(args, "filter") == NULL ||
+	    !jmap_filter_parse(jmap_json_member(args, "filter"),
+			       pool_datastack_create(), &filter, &fctx)) {
 		jmap_set_method_error(response_args,
 			JMAP_ERROR_INVALID_REQUEST,
 			fctx.error == NULL ? "Missing SearchSnippet filter" :
