@@ -182,7 +182,7 @@ CATEGORIES=(
   "email:144"
   "thread:9"
   "identity:13"
-  "submission:5"
+  "submission:13"
   "search-snippet:1"
   "vacation:0"
 )

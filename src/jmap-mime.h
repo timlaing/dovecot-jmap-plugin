@@ -66,4 +66,7 @@ void jmap_mime_collect(const struct jmap_mime_part *part,
 const struct jmap_mime_part *
 jmap_mime_find(const struct jmap_mime_part *part, const char *part_id);
 
+const char *jmap_mime_header_value(const char *data, size_t size,
+				   const char *name);
+
 #endif
