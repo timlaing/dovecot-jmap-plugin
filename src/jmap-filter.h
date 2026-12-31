@@ -26,7 +26,8 @@ enum jmap_filter_kind {
 	JMAP_FILTER_CONDITION = 0,
 	JMAP_FILTER_AND,
 	JMAP_FILTER_OR,
-	JMAP_FILTER_NOT
+	JMAP_FILTER_NOT,
+	JMAP_FILTER_MATCH_ALL
 };
 
 enum jmap_compare_op {

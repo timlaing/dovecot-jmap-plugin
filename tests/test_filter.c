@@ -76,7 +76,7 @@ int main(void)
 		return 1;
 	}
 	/* RFC 8621 4.4.1: an empty FilterCondition matches every email. */
-	if (!parse_filter(pool, "{}", &root) || root != NULL ||
+	if (!parse_filter(pool, "{}", &root) ||
 	    !jmap_filter_eval_email(root, &email, NULL)) {
 		fprintf(stderr, "empty filter match-all failed (root=%p)\n", (void *)root);
 		return 1;
@@ -422,12 +422,36 @@ int main(void)
 			return 1;
 		}
 	}
+	/* Nested empty conditions and N-ary filter operators. */
+	{
+		static const char *const empty_and[] = {
+			"{\"and\":[{},{},{},{},{},{},{},{}]}",
+			"{\"operator\":\"and\",\"conditions\":[{},{},{},{},{},{},{},{}]}",
+			"{\"operator\":\"and\",\"conditions\":[{},{},{},{},{},{},{},{},{}]}",
+			NULL
+		};
+		for (unsigned int i = 0; empty_and[i] != NULL; i++) {
+			struct jmap_filter_node *r = NULL;
+			if (!parse_filter(pool, empty_and[i], &r)) {
+				fprintf(stderr, "balanced empty and failed: %s\n",
+					empty_and[i]);
+				return 1;
+			}
+		}
+		if (!parse_filter(pool,
+			"{\"or\":[{},{\"subject\":\"x\"},{\"subject\":\"y\"}]}",
+			&root) ||
+		    !jmap_filter_eval_email(root, &email, NULL) ||
+		    parse_filter(pool, "{\"not\":[{},{}]}", &root)) {
+			fprintf(stderr, "nested empty operator cases failed\n");
+			return 1;
+		}
+	}
 	/* Malformed RFC 8621 shorthand filters fail closed. */
 	{
 		static const char *const bad[] = {
 			"{\"and\":{}}",
-			"{\"and\":[{\"subject\":\"a\"},{\"subject\":\"b\"},"
-			"{\"subject\":\"c\"}]}",
+			"{\"and\":[{\"subject\":\"a\"}]}",
 			"{\"header\":[]}",
 			"{\"header\":[\"Subject\",\"a\",\"b\"]}",
 			"{\"header\":[7]}",

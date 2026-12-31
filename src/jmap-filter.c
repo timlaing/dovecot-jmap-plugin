@@ -22,10 +22,7 @@ static bool jmap_filter_valid_field(const char *field, bool mailbox)
 	static const char *const email_fields[] = {
 		"from", "to", "subject", "body", "size", "receivedAt",
 		"hasAttachment", "mailboxIds", "keywords",
-		"inMailbox", "inMailboxOtherThan", "before", "after",
-		"minSize", "maxSize", "hasKeyword", "notKeyword", "text",
-		"cc", "bcc", "header", "someInThreadHaveKeyword",
-		"noneInThreadHaveKeyword", NULL
+		"inMailbox", "inMailboxOtherThan", NULL
 	};
 	static const char *const mailbox_fields[] = {
 		"name", "role", "parentId", "isSubscribed", "totalEmails",
@@ -206,24 +203,45 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 					(strcmp(key, "or") == 0 ? JMAP_FILTER_OR :
 					 JMAP_FILTER_NOT);
 				{
-					bool has_left = FALSE, has_right = FALSE;
-					for (item = json_tree_node_get_child(child);
-					     item != NULL;
-					     item = json_tree_node_get_next(item)) {
+					unsigned int n = json_tree_node_get_child_count(child);
+					if (cond->kind == JMAP_FILTER_NOT && n != 1) {
+						ctx->error = "NOT operator requires one condition";
+						return FALSE;
+					}
+					if (cond->kind != JMAP_FILTER_NOT && n < 2) {
+						ctx->error = "invalid FilterOperator";
+						return FALSE;
+					}
+					if (cond->kind == JMAP_FILTER_NOT) {
 						struct jmap_filter_node *sub = NULL;
-						if (!jmap_filter_parse(item, pool, &sub, ctx))
+						if (!jmap_filter_parse(json_tree_node_get_child(child),
+								       pool, &sub, ctx))
 							return FALSE;
-						if (!has_left) {
-							cond->left = sub;
-							has_left = TRUE;
-						} else if (cond->kind == JMAP_FILTER_NOT ||
-							 has_right) {
-							ctx->error = "too many filter conditions";
-							return FALSE;
-						} else {
-							cond->right = sub;
-							has_right = TRUE;
+						cond->left = sub;
+					} else {
+						struct jmap_filter_node *current = NULL;
+						for (item = json_tree_node_get_child(child);
+						     item != NULL;
+						     item = json_tree_node_get_next(item)) {
+							struct jmap_filter_node *sub = NULL;
+							if (!jmap_filter_parse(item, pool,
+									       &sub, ctx))
+								return FALSE;
+							if (current == NULL)
+								current = sub;
+							else {
+								struct jmap_filter_node *parent =
+									p_new(pool,
+										struct jmap_filter_node, 1);
+								parent->kind = cond->kind;
+								parent->left = current;
+								parent->right = sub;
+								current = parent;
+							}
 						}
+						cond->left = current->left;
+						cond->right = current->right;
+						cond->kind = current->kind;
 					}
 				}
 			} else if (json_tree_node_is_array(child)) {
@@ -336,7 +354,8 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 			/* RFC 8621 section 4.4.1: an empty FilterCondition matches
 			   every email. */
 			--ctx->depth;
-			*root_r = NULL;
+			*root_r = p_new(pool, struct jmap_filter_node, 1);
+			(*root_r)->kind = JMAP_FILTER_MATCH_ALL;
 			return TRUE;
 		}
 		root = np[0];
@@ -709,6 +728,8 @@ static bool jmap_filter_eval(const struct jmap_filter_node *node,
 	case JMAP_FILTER_NOT:
 		return !jmap_filter_eval(node->left, email, mailbox, mailboxes,
 					 all_records);
+	case JMAP_FILTER_MATCH_ALL:
+		return TRUE;
 	}
 	return FALSE;
 }

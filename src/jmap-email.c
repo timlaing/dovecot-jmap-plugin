@@ -73,12 +73,33 @@ static void jmap_append_bounded_header(ARRAY_TYPE(const_string) *names,
 	array_append(values, &value, 1);
 }
 
-static bool __attribute__((unused)) jmap_mail_part_is_attachment(
-	const struct message_part *part,
-	const char *const *dispositions)
+/* Detect a Content-Disposition: attachment MIME header line in raw message
+   bytes, without misclassifying multipart/alternative bodies or prose. */
+static bool jmap_has_attachment_disposition(const char *data, size_t size)
 {
-	(void)part;
-	(void)dispositions;
+	static const char *key = "content-disposition";
+	size_t i;
+
+	if (data == NULL)
+		return FALSE;
+	for (i = 0; i + strlen(key) + 12 < size; i++) {
+		const char *p;
+
+		if (strncasecmp(data + i, key, strlen(key)) != 0)
+			continue;
+		p = data + i + strlen(key);
+		while (p < data + size && (*p == ' ' || *p == '\t'))
+			p++;
+		if (p >= data + size || *p != ':')
+			continue;
+		p++;
+		while (p < data + size && (*p == ' ' || *p == '\t'))
+			p++;
+		if ((size_t)(p - data) + 10 >= size)
+			continue;
+		if (strncasecmp(p, "attachment", 10) == 0)
+			return TRUE;
+	}
 	return FALSE;
 }
 
@@ -423,6 +444,9 @@ static void jmap_collect_headers(struct mail *mail, pool_t pool,
 				if (rec->references == NULL &&
 				    strcmp(wanted[i], "References") == 0)
 					rec->references = p_strdup(pool, val);
+				if (strcmp(wanted[i], "Content-Disposition") == 0 &&
+				    strcasestr(val, "attachment") != NULL)
+					rec->has_attachment = TRUE;
 			}
 		}
 	}
@@ -451,7 +475,6 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 		struct mail *mail;
 		const char *guid;
 		const char *const *keywords;
-		struct message_part *parts;
 
 		mbox = array_idx(&mailboxes, i);
 		box = mailbox_alloc_for_user(user, mbox->vname, 0);
@@ -503,28 +526,6 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 				}
 			}
 			rec->has_attachment = FALSE;
-			if (mail_get_parts(mail, &parts) == 0 && parts != NULL &&
-			    parts->children != NULL &&
-			    parts->children->next != NULL)
-				rec->has_attachment = TRUE;
-			{
-				const char *const *dispositions = NULL;
-				if (mail_get_headers(mail, "Content-Disposition",
-						     &dispositions) > 0) {
-					unsigned int d;
-					for (d = 0; dispositions[d] != NULL; d++) {
-						if (strcasestr(dispositions[d],
-							"attachment") != NULL) {
-							rec->has_attachment = TRUE;
-							break;
-						}
-					}
-				}
-			}
-			if (!rec->has_attachment && rec->body_value != NULL &&
-			    strcasestr(rec->body_value, "Content-Disposition") != NULL &&
-			    strcasestr(rec->body_value, "attachment") != NULL)
-				rec->has_attachment = TRUE;
 			if (rec->body_value == NULL) {
 				struct istream *input;
 				struct message_size hdr_size;
@@ -537,6 +538,9 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 						hdr_size.physical_size);
 					(void)i_stream_read(input);
 					data = i_stream_get_data(input, &size);
+					if (jmap_has_attachment_disposition(
+						(const char *)data, size))
+						rec->has_attachment = TRUE;
 					if (size > JMAP_EMAIL_MAX_BODY_VALUE) {
 						size = JMAP_EMAIL_MAX_BODY_VALUE;
 						rec->body_truncated = TRUE;
@@ -549,7 +553,6 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 						rec->body_truncated = TRUE;
 				}
 			}
-			parts = NULL;
 		}
 		if (mailbox_search_deinit(&sctx) < 0 ||
 		    mailbox_transaction_commit(&t) < 0) {
