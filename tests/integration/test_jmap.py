@@ -140,10 +140,7 @@ def test_mailbox_and_email_model(env):
     )
     assert status == 200
     assert body["methodResponses"][0][1]["total"] == 1
-    assert (
-        body["methodResponses"][1][1]["list"][0]["subject"][0]["value"]
-        == "Synthetic fixture message"
-    )
+    assert body["methodResponses"][1][1]["list"][0]["subject"] == "Synthetic fixture message"
 
 
 def test_read_changes_and_queries(env):
@@ -304,9 +301,13 @@ def test_public_url_advertised_endpoints(env):
 
     account_id = session["primaryAccounts"][MAIL]
     status, _, text = http_request(
-        18093, "/jmap/", "alice", "alice-pass",
-        json.dumps({"using": ALL_CAPS,
-                    "methodCalls": [["Mailbox/get", {"accountId": account_id}, "c1"]]}),
+        18093,
+        "/jmap/",
+        "alice",
+        "alice-pass",
+        json.dumps(
+            {"using": ALL_CAPS, "methodCalls": [["Mailbox/get", {"accountId": account_id}, "c1"]]}
+        ),
     )
     assert status == 200
     assert json.loads(text)["methodResponses"][0][1]["accountId"] == account_id
