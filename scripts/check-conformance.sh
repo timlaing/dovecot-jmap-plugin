@@ -183,7 +183,7 @@ CATEGORIES=(
   "thread:9"
   "identity:13"
   "submission:13"
-  "search-snippet:1"
+  "search-snippet:5"
   "vacation:0"
 )
 
