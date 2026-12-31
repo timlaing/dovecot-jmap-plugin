@@ -39,7 +39,8 @@ struct jmap_mime_part {
 
 int jmap_mime_parse(struct mail *mail, pool_t pool, const char *blob_id,
 		    unsigned int max_body_value_bytes,
-		    struct jmap_mime_part **root_r, const char **error_r);
+		    struct jmap_mime_part **root_r, const char **error_r,
+		    const char **raw_r, size_t *raw_size_r);
 
 int jmap_mime_parse_raw(pool_t pool, const char *data, size_t size,
 			const char *blob_id, unsigned int max_body_value_bytes,

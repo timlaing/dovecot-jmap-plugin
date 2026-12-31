@@ -206,29 +206,19 @@ int jmap_blob_read_message(struct mail_user *user, const char *blob_id,
 			continue;
 		}
 		while (mailbox_search_next(sctx, &mail)) {
-			const char *guid, *candidate;
-			struct istream *input;
-			struct message_size hdr_size;
-			const unsigned char *buf;
+			const char *raw = NULL;
 			size_t size = 0;
 
-			guid = NULL;
-			(void)mail_get_special(mail, MAIL_FETCH_GUID, &guid);
-			if (guid == NULL || guid[0] == '\0')
-				guid = t_strdup_printf("%s:%u", mbox->id,
-						       mail->uid);
-			candidate = jmap_email_blob_id_from_guid(guid);
-
-			if (strcmp(candidate, blob_id) != 0)
+			if (jmap_blob_read_email(user, mbox->vname, mail->uid,
+						 &raw, &size) < 0)
 				continue;
-			if (mail_get_stream(mail, &hdr_size, NULL, &input) < 0)
-				break;
-			(void)i_stream_read(input);
-			buf = i_stream_get_data(input, &size);
+			if (strcmp(jmap_email_blob_id_from_raw(raw, size),
+				   blob_id) != 0)
+				continue;
 			if (size > 1048576)
 				size = 1048576;
 			*data_r = p_strndup(pool_datastack_create(),
-				buf == NULL ? "" : (const char *)buf, size);
+				raw == NULL ? "" : raw, size);
 			*size_r = size;
 			break;
 		}

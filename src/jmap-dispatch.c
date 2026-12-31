@@ -263,9 +263,22 @@ jmap_resolve_rfc_reference(struct json_tree_node *responses,
 	return result_root;
 }
 
+static const char *jmap_resolve_creation_id(
+	struct json_tree_node *created_ids, const char *client_id)
+{
+	struct json_tree_node *created = jmap_json_member(created_ids,
+							  client_id);
+	const char *id = jmap_json_str(created);
+
+	if (id == NULL && created != NULL)
+		id = jmap_json_str(jmap_json_member(created, "id"));
+	return id;
+}
+
 static bool jmap_resolve_node(const struct json_tree_node *src,
 			      struct json_tree_node *dest, const char *name,
 			      struct json_tree_node *responses,
+			      struct json_tree_node *created_ids,
 			      const char **error_r)
 {
 	struct json_tree_node *child;
@@ -278,9 +291,19 @@ static bool jmap_resolve_node(const struct json_tree_node *src,
 			return FALSE;
 		for (child = json_tree_node_get_child(src); child != NULL;
 		     child = json_tree_node_get_next(child)) {
-			if (!jmap_resolve_node(child, dest,
-				json_tree_node_get_name(child), responses,
-				error_r))
+			const char *cname = json_tree_node_get_name(child);
+			const char *dest_name = cname;
+
+			if (cname != NULL && cname[0] == '#' &&
+			    strchr(cname + 1, '/') == NULL) {
+				const char *resolved =
+					jmap_resolve_creation_id(created_ids,
+						cname + 1);
+				if (resolved != NULL)
+					dest_name = resolved;
+			}
+			if (!jmap_resolve_node(child, dest, dest_name, responses,
+				created_ids, error_r))
 				return FALSE;
 		}
 		return TRUE;
@@ -291,25 +314,32 @@ static bool jmap_resolve_node(const struct json_tree_node *src,
 		for (child = json_tree_node_get_child(src); child != NULL;
 		     child = json_tree_node_get_next(child)) {
 			if (!jmap_resolve_node(child, dest, NULL, responses,
-				error_r))
+				created_ids, error_r))
 				return FALSE;
 		}
 		return TRUE;
 	case JSON_TYPE_STRING:
 		str = json_tree_node_get_str(src);
 		if (str != NULL && str[0] == '#') {
-			const char *call_id, *path;
 			struct json_tree_node *found;
 
 			slash = strchr(str + 1, '/');
 			if (slash == NULL) {
-				*error_r = "invalid result reference: missing path";
-				return FALSE;
+				/* RFC 8620 section 3.7 short-form creation id */
+				const char *id = jmap_resolve_creation_id(
+					created_ids, str + 1);
+
+				if (id == NULL) {
+					*error_r = "invalid result reference";
+					return FALSE;
+				}
+				(void)json_tree_node_add_string(dest, name, id);
+				return TRUE;
 			}
-			call_id = t_strndup(str + 1, (size_t)(slash - str - 1));
-			path = slash + 1;
-			found = jmap_resolve_reference_path(responses, call_id,
-							    path);
+			found = jmap_resolve_reference_path(responses,
+				t_strndup(str + 1,
+					(size_t)(slash - str - 1)),
+				slash + 1);
 			if (found == NULL) {
 				*error_r = "invalid result reference";
 				return FALSE;
@@ -437,7 +467,8 @@ unsigned int jmap_core_handle_request(const struct jmap_dispatch_ctx *ctx,
 					if (owned != NULL)
 						json_tree_unref(&owned);
 				} else if (!jmap_resolve_node(child, resolved_root,
-					cname, responses, &resolve_error)) {
+					cname, responses, created_ids,
+					&resolve_error)) {
 					ok = FALSE;
 				}
 			}

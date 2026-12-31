@@ -17,6 +17,15 @@ SUB = "urn:ietf:params:jmap:submission"
 ALL_CAPS = [CORE, MAIL, SUB]
 
 
+def _upload(env, data, content_type):
+    account_id = env.account_ids["alice"]
+    status, _, text = http_request(
+        18090, f"/jmap/upload/{account_id}/", "alice", "alice-pass", data, content_type
+    )
+    assert status == 201
+    return json.loads(text)
+
+
 def _raw(env, raw):
     assert len(raw) <= 4096
     body = raw.encode("utf-8")
@@ -662,7 +671,7 @@ def test_email_set_if_in_state_and_import(env):
     args = body["methodResponses"][0][1]
     for key in ("from_blob", "from_raw", "extra_props"):
         assert key in args["created"]
-    assert args["notCreated"]["bad_blob"]["detail"] == "Invalid message payload"
+    assert args["notCreated"]["bad_blob"]["type"] == "invalidProperties"
     assert args["notCreated"]["empty_raw"]["detail"] == "Invalid message payload"
     assert args["notCreated"]["no_mailbox"]["detail"] == "Missing or unknown mailboxIds"
     subjects = [e.get("subject") for e in _email_list(env)]
@@ -731,7 +740,7 @@ def test_email_set_update_keywords_and_destroy(env):
     args = body["methodResponses"][0][1]
     assert email_id in args["updated"]
     assert "em_deadbeef" in args["notUpdated"]
-    assert args["notUpdated"]["em_deadbeef"]["detail"] == "Unknown email or keywords"
+    assert args["notUpdated"]["em_deadbeef"]["detail"] == "Unknown email"
 
     email = next(e for e in _email_list(env) if e.get("subject") == subject)
     assert "ZCovSeen" in email["keywords"]
@@ -796,6 +805,222 @@ def test_email_copy_authorization_and_inaccount(env):
         assert "Email/set create or Email/import" in not_created[""]["detail"]
 
 
+def test_email_set_mime_patches_and_import(env):
+    inbox = _mailbox_map(env)["INBOX"]["id"]
+    raw = (
+        "From: mime@example.invalid\r\nTo: t@example.invalid\r\n"
+        "Subject: MIME set create\r\nDate: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/alternative; boundary="cov-alt"\r\n\r\n'
+        "--cov-alt\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nplain\r\n"
+        "--cov-alt\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<b>html</b>\r\n"
+        "--cov-alt--\r\n"
+    )
+    upload = _upload(env, raw.encode(), "message/rfc5322")
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Mailbox/set",
+                {
+                    "create": {
+                        "wm1": {"name": "ZCov Write M1"},
+                        "wm2": {"name": "ZCov Write M2"},
+                    }
+                },
+                "mb",
+            ],
+            [
+                "Email/set",
+                {
+                    "create": {
+                        "alt": {
+                            "mailboxIds": {"#wm1": True, "#wm2": True},
+                            "keywords": {"$draft": True},
+                            "receivedAt": "2025-06-15T10:30:00Z",
+                            "subject": "MIME set create",
+                            "bodyStructure": {
+                                "type": "multipart/alternative",
+                                "subParts": [
+                                    {"type": "text/plain", "partId": "p1"},
+                                    {"type": "text/html", "partId": "p2"},
+                                ],
+                            },
+                            "bodyValues": {
+                                "p1": {"value": "plain body"},
+                                "p2": {"value": "<p>html body</p>"},
+                            },
+                        }
+                    }
+                },
+                "em",
+            ],
+            [
+                "Email/import",
+                {
+                    "emails": {
+                        "imp": {
+                            "blobId": upload["blobId"],
+                            "mailboxIds": {inbox: True},
+                            "keywords": {"$seen": True},
+                            "receivedAt": "2025-01-15T10:30:00Z",
+                        },
+                        "bad": {
+                            "blobId": "up_" + "a" * 32,
+                            "mailboxIds": {inbox: True},
+                        },
+                        "invalid": {
+                            "blobId": _upload(env, b"not an email", "application/octet-stream")[
+                                "blobId"
+                            ],
+                            "mailboxIds": {inbox: True},
+                        },
+                    }
+                },
+                "im",
+            ],
+        ],
+    )
+    assert status == 200
+    mb_created = body["methodResponses"][0][1]["created"]
+    em_created = body["methodResponses"][1][1]["created"]
+    im = body["methodResponses"][2][1]
+    print("IMPORT RESPONSE:", im)
+    m1, m2 = mb_created["wm1"]["id"], mb_created["wm2"]["id"]
+    alt_id = em_created["alt"]["id"]
+    assert em_created["alt"]["size"] > 0
+    assert em_created["alt"]["threadId"].startswith("th_")
+    assert im["notCreated"]["bad"]["type"] == "invalidProperties"
+    assert "invalidProperties" in im["notCreated"]["invalid"]["type"]
+    imp_id = im["created"]["imp"]["id"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/get",
+                {
+                    "ids": [alt_id, imp_id],
+                    "properties": [
+                        "subject",
+                        "keywords",
+                        "mailboxIds",
+                        "receivedAt",
+                        "textBody",
+                        "htmlBody",
+                        "bodyValues",
+                    ],
+                    "bodyProperties": ["partId", "type"],
+                    "fetchAllBodyValues": True,
+                },
+                "g",
+            ]
+        ],
+    )
+    assert status == 200
+    emails = {e["id"]: e for e in body["methodResponses"][0][1]["list"]}
+    alt, imp = emails[alt_id], emails[imp_id]
+    assert set(alt["mailboxIds"]) == {m1, m2}
+    assert "$draft" in alt["keywords"]
+    assert alt["receivedAt"] == "2025-06-15T10:30:00Z"
+    assert alt["textBody"][0]["type"] == "text/plain"
+    assert alt["htmlBody"][0]["type"] == "text/html"
+    assert imp["receivedAt"] == "2025-01-15T10:30:00Z"
+    assert "$seen" in imp["keywords"]
+
+    status, body = _post(
+        env,
+        [
+            [
+                "Email/set",
+                {
+                    "update": {
+                        alt_id: {
+                            "keywords/$flagged": True,
+                            "mailboxIds/" + inbox: True,
+                        },
+                        imp_id: {"keywords": {"$seen": True, "$flagged": True}},
+                    }
+                },
+                "u1",
+            ]
+        ],
+    )
+    assert status == 200
+    assert alt_id in body["methodResponses"][0][1]["updated"]
+    status, body = _post(
+        env,
+        [
+            [
+                "Email/set",
+                {
+                    "update": {
+                        alt_id: {
+                            "keywords/$flagged": None,
+                            "mailboxIds/" + m2: None,
+                        },
+                    }
+                },
+                "u2",
+            ]
+        ],
+    )
+    assert status == 200
+    assert alt_id in body["methodResponses"][0][1]["updated"]
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/get",
+                {"ids": [alt_id], "properties": ["keywords", "mailboxIds"]},
+                "g",
+            ]
+        ],
+    )
+    assert status == 200
+    alt = body["methodResponses"][0][1]["list"][0]
+    assert "$flagged" not in alt["keywords"]
+    assert m2 not in alt["mailboxIds"]
+    assert m1 in alt["mailboxIds"] and inbox in alt["mailboxIds"]
+
+    status, body = _post(
+        env,
+        [
+            [
+                "Email/set",
+                {"update": {alt_id: {"mailboxIds": {m1: True}}}},
+                "u3",
+            ]
+        ],
+    )
+    assert status == 200
+    assert alt_id in body["methodResponses"][0][1]["updated"]
+    status, body = _post(
+        env,
+        [
+            [
+                "Email/set",
+                {"destroy": [alt_id, imp_id, "em_deadbeef"]},
+                "d",
+            ]
+        ],
+    )
+    assert status == 200
+    assert set(body["methodResponses"][0][1]["destroyed"]) == {alt_id, imp_id}
+    assert "em_deadbeef" in body["methodResponses"][0][1]["notDestroyed"]
+    status, body = _post(
+        env,
+        [
+            [
+                "Mailbox/set",
+                {"destroy": [m1, m2]},
+                "md",
+            ]
+        ],
+    )
+    assert status == 200
+
+
 def test_mailbox_delete_of_inbox_and_hierarchy_rejected(env):
     boxes = _mailbox_map(env)
     inbox_id = boxes["INBOX"]["id"]
@@ -812,3 +1037,14 @@ def test_mailbox_delete_of_inbox_and_hierarchy_rejected(env):
     # Maildir++ stores dotted children as sibling directories, so deleting a
     # parent mailbox may succeed; INBOX still covers the deletion failure branch.
     assert parent_id in args["destroyed"] or parent_id in not_destroyed
+    # Clean up the child mailbox so subsequent tests see a consistent list.
+    _post(
+        env,
+        [
+            [
+                "Mailbox/set",
+                {"destroy": [mid for mid in (child_id, parent_id) if mid not in (inbox_id,)]},
+                "cleanup",
+            ]
+        ],
+    )

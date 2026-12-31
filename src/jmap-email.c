@@ -29,25 +29,52 @@
 #include <string.h>
 #include <time.h>
 
-static const char *jmap_sha256_prefix(const char *input, const char *prefix,
-				      unsigned int hex_len)
+static const char *jmap_sha256_data_prefix(const void *data, size_t size,
+					   const char *prefix,
+					   unsigned int hex_len)
 {
 	unsigned char digest[SHA256_RESULTLEN];
 
-	sha256_get_digest(input, strlen(input), digest);
+	sha256_get_digest(data, size, digest);
 	return t_strconcat(prefix,
 		t_strndup(binary_to_hex(digest, sizeof(digest)), hex_len),
 		NULL);
 }
 
-const char *jmap_email_id_from_guid(const char *guid)
+static const char *jmap_sha256_prefix(const char *input, const char *prefix,
+				      unsigned int hex_len)
 {
-	return jmap_sha256_prefix(guid, "em_", 32);
+	return jmap_sha256_data_prefix(input, strlen(input), prefix, hex_len);
 }
 
-const char *jmap_email_blob_id_from_guid(const char *guid)
+static const char *jmap_email_hash_raw(const char *data, size_t size,
+				       const char *prefix,
+				       unsigned int hex_len)
 {
-	return jmap_sha256_prefix(guid, "bl_", 32);
+	string_t *buf = t_str_new(size);
+
+	for (size_t i = 0; i < size; i++) {
+		if (data[i] == '\r' && i + 1 < size && data[i + 1] == '\n')
+			continue;
+		str_append_c(buf, data[i]);
+	}
+	return jmap_sha256_data_prefix(str_data(buf), str_len(buf),
+				       prefix, hex_len);
+}
+
+const char *jmap_email_id_from_raw(const char *data, size_t size)
+{
+	return jmap_email_hash_raw(data, size, "em_", 32);
+}
+
+const char *jmap_email_blob_id_from_raw(const char *data, size_t size)
+{
+	return jmap_email_hash_raw(data, size, "bl_", 32);
+}
+
+const char *jmap_email_thread_id(const char *source)
+{
+	return jmap_sha256_prefix(source, "th_", 32);
 }
 
 static const char *jmap_first_line(const char *str)
@@ -824,16 +851,32 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 		t = mailbox_transaction_begin(box, 0, __func__);
 		sctx = mailbox_search_init(t, sargs, NULL, MAIL_FETCH_MESSAGE_PARTS, NULL);
 		while (mailbox_search_next(sctx, &mail)) {
-			const char *id, *blob_id;
+			struct jmap_mime_part *rec_mime = NULL;
+			const char *id, *blob_id, *raw = NULL, *mime_error = NULL;
+			size_t raw_size = 0;
 			time_t received = 0;
 			uoff_t size = 0;
+			ARRAY_TYPE(const_string) atts, texts;
 
-			guid = NULL;
-			(void)mail_get_special(mail, MAIL_FETCH_GUID, &guid);
-			if (guid == NULL || guid[0] == '\0')
-				guid = t_strdup_printf("%s:%u", mbox->id, mail->uid);
-			id = p_strdup(pool, jmap_email_id_from_guid(guid));
-			blob_id = p_strdup(pool, jmap_email_blob_id_from_guid(guid));
+			t_array_init(&atts, 4);
+			t_array_init(&texts, 4);
+			if (jmap_mime_parse(mail, pool, NULL,
+				JMAP_EMAIL_MAX_BODY_VALUE, &rec_mime,
+				&mime_error, &raw, &raw_size) < 0) {
+				(void)mail_get_special(mail, MAIL_FETCH_GUID,
+						       &guid);
+				if (guid == NULL || guid[0] == '\0')
+					guid = t_strdup_printf("%s:%u",
+						mbox->id, mail->uid);
+				raw = guid;
+				raw_size = strlen(guid);
+				rec_mime = NULL;
+			}
+			(void)mime_error;
+			id = p_strdup(pool, jmap_email_id_from_raw(raw,
+								  raw_size));
+			blob_id = p_strdup(pool, jmap_email_blob_id_from_raw(
+				raw, raw_size));
 			rec = jmap_email_find_or_add(records_r, pool, id);
 			array_append(&rec->mailbox_ids, &mbox->id, 1);
 			if (rec->blob_id == NULL)
@@ -848,7 +891,7 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 			if (rec->thread_id == NULL) {
 				const char *src = rec->references == NULL ?
 					(rec->in_reply_to == NULL ?
-					 (rec->message_id == NULL ? guid :
+					 (rec->message_id == NULL ? id :
 					  rec->message_id) :
 					 rec->in_reply_to) : rec->references;
 				const char *lt = strchr(src, '<');
@@ -857,7 +900,7 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 				if (lt != NULL && gt != NULL)
 					src = t_strndup(lt, (size_t)(gt - lt + 1));
 				rec->thread_id = p_strdup(pool,
-					jmap_sha256_prefix(src, "th_", 32));
+					jmap_email_thread_id(src));
 			}
 			keywords = mail_get_keywords(mail);
 			if (keywords != NULL) {
@@ -867,40 +910,28 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 					array_append(&rec->keywords, &kw, 1);
 				}
 			}
-			if (rec->mime_root == NULL) {
-				const char *mime_error = NULL;
-				ARRAY_TYPE(const_string) atts, texts;
-
-				t_array_init(&atts, 4);
-				t_array_init(&texts, 4);
-							if (jmap_mime_parse(mail, pool, rec->blob_id,
-					JMAP_EMAIL_MAX_BODY_VALUE,
-					&rec->mime_root, &mime_error) == 0) {
-									jmap_mime_collect(rec->mime_root,
-						JMAP_MIME_ATTACHMENTS, &atts);
-					jmap_mime_collect(rec->mime_root,
-						JMAP_MIME_ALL_TEXT, &texts);
-					rec->has_attachment =
-						array_count(&atts) > 0;
-					if (array_count(&texts) > 0) {
-						const char *pid = *array_idx(
-							&texts, 0);
-						const struct jmap_mime_part *p =
-							jmap_mime_find(
-								rec->mime_root,
-								pid);
-						if (p != NULL && p->value != NULL) {
-							rec->body_value =
-								p_strdup(pool,
-									 p->value);
-							rec->body_truncated =
-								p->is_truncated;
-						}
+			if (rec_mime != NULL) {
+				if (rec->mime_root == NULL)
+					rec->mime_root = rec_mime;
+				jmap_mime_collect(rec_mime,
+					JMAP_MIME_ATTACHMENTS, &atts);
+				jmap_mime_collect(rec_mime,
+					JMAP_MIME_ALL_TEXT, &texts);
+				rec->has_attachment = array_count(&atts) > 0;
+				if (rec->body_value == NULL &&
+				    array_count(&texts) > 0) {
+					const char *pid = *array_idx(&texts, 0);
+					const struct jmap_mime_part *p =
+						jmap_mime_find(rec_mime, pid);
+					if (p != NULL && p->value != NULL) {
+						rec->body_value =
+							p_strdup(pool, p->value);
+						rec->body_truncated =
+							p->is_truncated;
 					}
 				}
-				(void)mime_error;
 			}
-				}
+		}
 		if (mailbox_search_deinit(&sctx) < 0 ||
 		    mailbox_transaction_commit(&t) < 0) {
 			mail_search_args_deinit(sargs);
@@ -1147,7 +1178,7 @@ static const char *jmap_parse_header_value(pool_t pool, const char *data,
 	}
 }
 
-static bool jmap_raw_is_rfc5322(const char *data, size_t size)
+bool jmap_email_raw_is_rfc5322(const char *data, size_t size)
 {
 	bool header_seen = FALSE;
 
@@ -1246,7 +1277,7 @@ void jmap_email_parse_handler(const struct jmap_dispatch_ctx *ctx,
 								blob_id);
 				continue;
 			}
-			if (!jmap_raw_is_rfc5322(raw, raw_len)) {
+			if (!jmap_email_raw_is_rfc5322(raw, raw_len)) {
 				(void)json_tree_node_add_string(not_parsable,
 					NULL, blob_id);
 				i_free(raw);
