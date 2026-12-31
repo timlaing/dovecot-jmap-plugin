@@ -75,6 +75,12 @@ int main(void)
 		fprintf(stderr, "nested AND filter failed (root=%p)\n", (void *)root);
 		return 1;
 	}
+	/* RFC 8621 4.4.1: an empty FilterCondition matches every email. */
+	if (!parse_filter(pool, "{}", &root) || root != NULL ||
+	    !jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "empty filter match-all failed (root=%p)\n", (void *)root);
+		return 1;
+	}
 	if (!parse_filter(pool, "{\"operator\":\"or\",\"conditions\":["
 		"{\"field\":\"subject\",\"operator\":\"eq\",\"value\":\"nope\"},"
 		"{\"field\":\"size\",\"operator\":\"ge\",\"value\":\"100\"}]}",
