@@ -56,6 +56,8 @@ static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Email/parse", JMAP_MAIL_CAPABILITY, jmap_email_parse_handler },
 	{ "SearchSnippet/get", JMAP_MAIL_CAPABILITY, jmap_search_snippet_get_handler },
 	{ "Identity/get", JMAP_SUBMISSION_CAPABILITY, jmap_identity_get_handler },
+	{ "Identity/changes", JMAP_SUBMISSION_CAPABILITY, jmap_identity_changes_handler },
+	{ "Identity/set", JMAP_SUBMISSION_CAPABILITY, jmap_identity_set_handler },
 	{ "EmailSubmission/get", JMAP_SUBMISSION_CAPABILITY, jmap_submission_get_handler },
 	{ "EmailSubmission/changes", JMAP_SUBMISSION_CAPABILITY, jmap_submission_changes_handler },
 	{ "EmailSubmission/query", JMAP_SUBMISSION_CAPABILITY, jmap_submission_query_handler },
