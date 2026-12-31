@@ -181,7 +181,7 @@ CATEGORIES=(
   "mailbox:45"
   "email:144"
   "thread:9"
-  "identity:3"
+  "identity:13"
   "submission:5"
   "search-snippet:1"
   "vacation:0"
