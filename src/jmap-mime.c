@@ -9,6 +9,7 @@
 #include "charset-utf8.h"
 #include "istream.h"
 #include "mail-storage.h"
+#include "message-parser.h"
 #include "message-part.h"
 #include "str.h"
 #include "jmap-json.h"
@@ -373,6 +374,30 @@ int jmap_mime_parse(struct mail *mail, pool_t pool, const char *blob_id,
 	*root_r = jmap_mime_parse_node(mp, (const char *)data, size,
 				       NULL, blob_id, pool,
 				       max_body_value_bytes);
+	return 0;
+}
+
+int jmap_mime_parse_raw(pool_t pool, const char *data, size_t size,
+			const char *blob_id, unsigned int max_body_value_bytes,
+			struct jmap_mime_part **root_r)
+{
+	struct message_parser_settings set;
+	struct message_parser_ctx *ctx;
+	struct message_block block;
+	struct istream *input;
+	struct message_part *parts = NULL;
+
+	memset(&set, 0, sizeof(set));
+	input = i_stream_create_from_data((const unsigned char *)data, size);
+	ctx = message_parser_init(pool, input, &set);
+	while (message_parser_parse_next_block(ctx, &block) > 0)
+		;
+	message_parser_deinit(&ctx, &parts);
+	i_stream_unref(&input);
+	if (parts == NULL)
+		return -1;
+	*root_r = jmap_mime_parse_node(parts, data, size, NULL, blob_id,
+				       pool, max_body_value_bytes);
 	return 0;
 }
 

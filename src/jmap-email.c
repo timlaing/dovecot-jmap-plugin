@@ -17,6 +17,7 @@
 #include "message-part-data.h"
 #include "sha2.h"
 #include "str.h"
+#include "jmap-blob.h"
 #include "jmap-dispatch.h"
 #include "jmap-email.h"
 #include "jmap-errors.h"
@@ -414,28 +415,43 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 	if (!json_tree_create_object(&root))
 		return NULL;
 	tree = json_tree_node_get_tree(root);
-	(void)json_tree_node_add_string(root, "id", rec->id);
-	if (jmap_want_property(properties, "blobId"))
-		(void)json_tree_node_add_string(root, "blobId", rec->blob_id);
-	if (jmap_want_property(properties, "threadId"))
-		(void)json_tree_node_add_string(root, "threadId", rec->thread_id);
+	bool parsed = rec->id == NULL;
+
+	if (parsed)
+		(void)json_tree_node_add_null(root, "id");
+	else
+		(void)json_tree_node_add_string(root, "id", rec->id);
+	if (jmap_want_property(properties, "blobId")) {
+		if (parsed || rec->blob_id == NULL)
+			(void)json_tree_node_add_null(root, "blobId");
+		else
+			(void)json_tree_node_add_string(root, "blobId",
+							rec->blob_id);
+	}
+	if (jmap_want_property(properties, "threadId")) {
+		if (parsed || rec->thread_id == NULL)
+			(void)json_tree_node_add_null(root, "threadId");
+		else
+			(void)json_tree_node_add_string(root, "threadId",
+							rec->thread_id);
+	}
 	if (jmap_want_property(properties, "size"))
 		(void)json_tree_node_add_number_int(root, "size", rec->size);
-	if (jmap_want_property(properties, "receivedAt"))
-		(void)json_tree_node_add_string(root, "receivedAt",
-			jmap_iso_utc(rec->received_at));
+	if (jmap_want_property(properties, "receivedAt")) {
+		if (parsed)
+			(void)json_tree_node_add_null(root, "receivedAt");
+		else
+			(void)json_tree_node_add_string(root, "receivedAt",
+				jmap_iso_utc(rec->received_at));
+	}
 	if (jmap_want_property(properties, "sentAt")) {
-		time_t sent = rec->received_at;
-		if (rec->date != NULL) {
-			int tz = 0;
-			time_t parsed = 0;
-			if (message_date_parse(
-				(const unsigned char *)rec->date,
-				strlen(rec->date), &parsed, &tz))
-				sent = parsed;
-		}
-		(void)json_tree_node_add_string(root, "sentAt",
-			jmap_iso_utc(sent));
+		time_t sent = rec->sent_at == 0 ? rec->received_at :
+			rec->sent_at;
+		if (parsed && rec->sent_at == 0)
+			(void)json_tree_node_add_null(root, "sentAt");
+		else
+			(void)json_tree_node_add_string(root, "sentAt",
+				jmap_iso_utc(sent));
 	}
 	if (jmap_want_property(properties, "subject") && rec->subject != NULL)
 		(void)json_tree_node_add_string(root, "subject", rec->subject);
@@ -459,7 +475,9 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 			t_strndup(body, strlen(body) > 256 ? 256 :
 				  strlen(body)));
 	}
-	if (jmap_want_property(properties, "mailboxIds")) {
+	if (jmap_want_property(properties, "mailboxIds") && parsed)
+		(void)json_tree_node_add_null(root, "mailboxIds");
+	else if (jmap_want_property(properties, "mailboxIds")) {
 		mailbox_ids = json_tree_node_add_object(root, "mailboxIds");
 		count = array_count(&rec->mailbox_ids);
 		for (i = 0; i < count; i++) {
@@ -467,7 +485,9 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 			(void)json_tree_node_add_true(mailbox_ids, *id);
 		}
 	}
-	if (jmap_want_property(properties, "keywords")) {
+	if (jmap_want_property(properties, "keywords") && parsed)
+		(void)json_tree_node_add_null(root, "keywords");
+	else if (jmap_want_property(properties, "keywords")) {
 		keywords = json_tree_node_add_object(root, "keywords");
 		count = array_count(&rec->keywords);
 		for (i = 0; i < count; i++) {
@@ -475,9 +495,13 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 			(void)json_tree_node_add_true(keywords, *kw);
 		}
 	}
-	if (jmap_want_property(properties, "hasAttachment"))
-		(void)json_tree_node_add_boolean(root, "hasAttachment",
-						 rec->has_attachment);
+	if (jmap_want_property(properties, "hasAttachment")) {
+		if (parsed)
+			(void)json_tree_node_add_null(root, "hasAttachment");
+		else
+			(void)json_tree_node_add_boolean(root,
+				"hasAttachment", rec->has_attachment);
+	}
 	if (jmap_want_property(properties, "headers"))
 		jmap_serialize_headers(root, rec);
 	mime = jmap_mime_for_record(rec, &fallback);
@@ -1076,5 +1100,199 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 		}
 		if (!found)
 			(void)json_tree_node_add_string(not_found, NULL, *req);
+	}
+}
+
+static const char *jmap_parse_header_value(pool_t pool, const char *data,
+					   size_t size, const char *name)
+{
+	string_t *out = t_str_new(128);
+	size_t i;
+
+	for (i = 0; i < size; i++) {
+		const char *eol = memchr(data + i, '\n', size - i);
+		const char *end = eol == NULL ? data + size :
+			memchr(data + i, '\r', (size_t)(eol - data - i));
+		size_t len = end == NULL ?
+			(size_t)(eol == NULL ? data + size : eol) - (size_t)(data + i) :
+			(size_t)(end - data - i);
+		const char *line = data + i;
+		const char *colon = memchr(line, ':', len);
+
+		if (eol == NULL)
+			break;
+		if (i > 0 && colon == NULL && len > 0 &&
+		    (line[0] == ' ' || line[0] == '\t') &&
+		    str_len(out) > 0) {
+			size_t lead = 0;
+			while (lead < len &&
+			       (line[lead] == ' ' || line[lead] == '\t'))
+				lead++;
+			str_append_c(out, ' ');
+			str_append_data(out, line + lead, len - lead);
+		} else if (colon != NULL && (size_t)(colon - line) == strlen(name) &&
+			   strncasecmp(line, name, strlen(name)) == 0) {
+			str_truncate(out, 0);
+			str_append_data(out, colon + 1,
+				len - (size_t)(colon - line) - 1);
+		}
+		i = (size_t)(eol - data);
+	}
+	{
+		const char *s = str_c(out);
+		while (*s == ' ' || *s == '\t')
+			s++;
+		return str_len(out) == 0 || s[0] == '\0' ? NULL :
+			p_strdup(pool, s);
+	}
+}
+
+static bool jmap_raw_is_rfc5322(const char *data, size_t size)
+{
+	bool header_seen = FALSE;
+
+	if (data == NULL || size < 6)
+		return FALSE;
+	for (size_t i = 0; i + 1 < size; i++) {
+		const char *eol = memchr(data + i, '\n', size - i);
+		const char *line_end = eol == NULL ? data + size :
+			memchr(data + i, '\r', (size_t)(eol - data - i));
+		size_t len = line_end == NULL ?
+			(size_t)(eol == NULL ? data + size : eol) - (size_t)(data + i) :
+			(size_t)(line_end - data - i);
+
+		if (len == 0)
+			return header_seen;
+		{
+			const char *colon = memchr(data + i, ':', len);
+			if (header_seen && (data[i] == ' ' || data[i] == '\t')) {
+				i = (size_t)(eol - data);
+				continue;
+			}
+			if (colon == NULL || colon == data + i ||
+			    !isalpha((unsigned char)data[i]))
+				return FALSE;
+			header_seen = TRUE;
+		}
+		if (eol == NULL)
+			break;
+		i = (size_t)(eol - data);
+	}
+	return FALSE;
+}
+
+void jmap_email_parse_handler(const struct jmap_dispatch_ctx *ctx,
+	const struct json_tree_node *args, struct json_tree_node *response_args,
+	struct json_tree *tree ATTR_UNUSED,
+	struct json_tree_node *created_ids ATTR_UNUSED,
+	struct json_tree_node *method_responses ATTR_UNUSED, const char *call_id)
+{
+	const struct json_tree_node *blob_ids =
+		jmap_json_member(args, "blobIds");
+	const struct json_tree_node *properties =
+		jmap_json_member(args, "properties");
+	const struct json_tree_node *body_properties =
+		jmap_json_member(args, "bodyProperties");
+	const struct json_tree_node *fetch_all_node =
+		jmap_json_member(args, "fetchAllBodyValues");
+	const struct json_tree_node *fetch_text_node =
+		jmap_json_member(args, "fetchTextBodyValues");
+	const struct json_tree_node *fetch_html_node =
+		jmap_json_member(args, "fetchHTMLBodyValues");
+	const struct json_tree_node *max_bytes_node =
+		jmap_json_member(args, "maxBodyValueBytes");
+	struct json_tree_node *parsed, *not_found, *not_parsable;
+	pool_t pool = pool_datastack_create();
+	bool fetch_all = fetch_all_node != NULL &&
+		json_tree_node_get_type(fetch_all_node) == JSON_TYPE_TRUE;
+	bool fetch_text = fetch_text_node != NULL &&
+		json_tree_node_get_type(fetch_text_node) == JSON_TYPE_TRUE;
+	bool fetch_html = fetch_html_node != NULL &&
+		json_tree_node_get_type(fetch_html_node) == JSON_TYPE_TRUE;
+	intmax_t max_val = 0;
+	unsigned int max_bytes = 0;
+
+	if (blob_ids != NULL && !json_tree_node_is_array(blob_ids)) {
+		jmap_set_method_error(response_args, JMAP_ERROR_INVALID_REQUEST,
+			"blobIds must be an array", call_id);
+		return;
+	}
+	(void)jmap_json_intmax(max_bytes_node, &max_val);
+	if (max_val > 0 && max_val <= UINT_MAX)
+		max_bytes = (unsigned int)max_val;
+	(void)json_tree_node_add_string(response_args, "accountId",
+					ctx->account_id);
+	parsed = json_tree_node_add_object(response_args, "parsed");
+	not_found = json_tree_node_add_array(response_args, "notFound");
+	not_parsable = json_tree_node_add_array(response_args, "notParsable");
+	if (blob_ids == NULL)
+		return;
+	{
+		struct json_tree_node *child;
+		for (child = json_tree_node_get_child(blob_ids); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			const char *blob_id = jmap_json_str(child);
+			char *raw;
+			size_t raw_len = 0;
+			struct jmap_email_record rec;
+			struct json_tree *email;
+
+			if (blob_id == NULL)
+				continue;
+			raw = jmap_blob_read_upload(ctx->state_dir,
+				ctx->account_id, blob_id, &raw_len);
+			if (raw == NULL) {
+				(void)json_tree_node_add_string(not_found, NULL,
+								blob_id);
+				continue;
+			}
+			if (!jmap_raw_is_rfc5322(raw, raw_len)) {
+				(void)json_tree_node_add_string(not_parsable,
+					NULL, blob_id);
+				i_free(raw);
+				continue;
+			}
+			memset(&rec, 0, sizeof(rec));
+			p_array_init(&rec.mailbox_ids, pool, 1);
+			p_array_init(&rec.keywords, pool, 1);
+			p_array_init(&rec.header_names, pool, 4);
+			p_array_init(&rec.header_values, pool, 4);
+			rec.size = raw_len;
+			rec.subject = jmap_parse_header_value(pool, raw, raw_len,
+				"Subject");
+			rec.from = jmap_parse_header_value(pool, raw, raw_len, "From");
+			rec.to = jmap_parse_header_value(pool, raw, raw_len, "To");
+			rec.cc = jmap_parse_header_value(pool, raw, raw_len, "Cc");
+			rec.bcc = jmap_parse_header_value(pool, raw, raw_len, "Bcc");
+			rec.date = jmap_parse_header_value(pool, raw, raw_len, "Date");
+			rec.message_id = jmap_parse_header_value(pool, raw,
+				raw_len, "Message-ID");
+			rec.in_reply_to = jmap_parse_header_value(pool, raw,
+				raw_len, "In-Reply-To");
+			rec.references = jmap_parse_header_value(pool, raw,
+				raw_len, "References");
+			if (rec.date != NULL) {
+				int tz = 0;
+				time_t ts = 0;
+				if (message_date_parse(
+					(const unsigned char *)rec.date,
+					strlen(rec.date), &ts, &tz))
+					rec.sent_at = ts;
+			}
+			(void)jmap_mime_parse_raw(pool, raw, raw_len, NULL,
+				JMAP_EMAIL_MAX_BODY_VALUE, &rec.mime_root);
+			i_free(raw);
+			email = jmap_email_serialize_filtered(&rec, properties,
+				body_properties, fetch_all, fetch_text, fetch_html,
+				max_bytes);
+			if (email != NULL) {
+				(void)jmap_json_copy_node(parsed, blob_id,
+					json_tree_get_root(email));
+				json_tree_unref(&email);
+			} else {
+				(void)json_tree_node_add_string(not_parsable,
+					NULL, blob_id);
+			}
+		}
 	}
 }

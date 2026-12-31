@@ -121,6 +121,7 @@ int main(void)
 	rec.cc = "Carol <carol@example.invalid>";
 	rec.bcc = "bcc@example.invalid";
 	rec.date = "Mon, 28 Dec 2026 12:00:00 +0000";
+	rec.sent_at = 1798459200;
 	rec.message_id = "<message-1@example.invalid>";
 	rec.in_reply_to = "<parent@example.invalid>";
 	rec.references = "<root@example.invalid> <parent@example.invalid>";

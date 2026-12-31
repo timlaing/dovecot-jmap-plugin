@@ -1203,3 +1203,88 @@ def test_z_email_query_sort_collapse_and_query_changes(env):
     assert email["bodyValues"]["2"]["isEncodingProblem"] is False
     assert "partId" not in filtered[1]["list"][0]["bodyStructure"]
     assert "subParts" not in filtered[1]["list"][0]["bodyStructure"]
+
+
+def test_z_email_parse(env):
+    raw = (
+        "From: Parser Test <parse@example.invalid>\r\n"
+        "To: t@example.invalid\r\n"
+        "Cc: c@example.invalid\r\n"
+        "Bcc: b@example.invalid\r\n"
+        "Subject: Folded parse subject\r\n"
+        "  continued\r\n"
+        "Date: Mon, 01 Jan 2026 12:00:00 +0000\r\n"
+        "Message-ID: <parse-cov@test>\r\n"
+        "In-Reply-To: <parse-root@test>\r\n"
+        "References: <parse-root@test>\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: text/plain; charset=UTF-8\r\n"
+        "\r\n"
+        "Parsed body content here.\r\n"
+    )
+    account_id = env.account_ids["alice"]
+    status, _, text = http_request(
+        18090, f"/jmap/upload/{account_id}", "alice", "alice-pass", raw.encode(), "message/rfc5322"
+    )
+    assert status == 201
+    blob_id = json.loads(text)["blobId"]
+
+    status, _, text = http_request(
+        18090,
+        f"/jmap/upload/{account_id}",
+        "alice",
+        "alice-pass",
+        b"just random text without headers",
+        "application/octet-stream",
+    )
+    assert status == 201
+    bad_id = json.loads(text)["blobId"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/parse",
+                {
+                    "blobIds": [blob_id, bad_id, "up_nonexistentblob00000000"],
+                    "properties": [
+                        "id",
+                        "blobId",
+                        "threadId",
+                        "mailboxIds",
+                        "keywords",
+                        "receivedAt",
+                        "sentAt",
+                        "subject",
+                        "from",
+                        "to",
+                        "cc",
+                        "bcc",
+                        "textBody",
+                        "bodyValues",
+                    ],
+                    "bodyProperties": ["partId", "type", "size"],
+                    "fetchTextBodyValues": True,
+                    "maxBodyValueBytes": 10,
+                },
+                "p",
+            ]
+        ],
+    )
+    assert status == 200
+    res = body["methodResponses"][0][1]
+    assert res["accountId"] == account_id
+    assert res["notFound"] == ["up_nonexistentblob00000000"]
+    assert res["notParsable"] == [bad_id]
+    parsed = res["parsed"][blob_id]
+    assert parsed["id"] is None
+    assert parsed["threadId"] is None
+    assert parsed["mailboxIds"] is None
+    assert parsed["keywords"] is None
+    assert parsed["receivedAt"] is None
+    assert parsed["sentAt"] == "2026-01-01T12:00:00Z"
+    assert parsed["subject"] == "Folded parse subject continued"
+    assert parsed["from"][0]["email"] == "parse@example.invalid"
+    assert parsed["textBody"][0]["type"] == "text/plain"
+    assert "Parsed bod" in parsed["bodyValues"]["1"]["value"]
+    assert parsed["bodyValues"]["1"]["isTruncated"] is True
