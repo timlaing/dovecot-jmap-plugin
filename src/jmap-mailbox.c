@@ -196,10 +196,8 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 					   STATUS_HIGHESTMODSEQ, &status) < 0 ||
 		    mailbox_get_metadata(box, MAILBOX_METADATA_GUID,
 					 &metadata) < 0) {
-			*error_r = t_strdup_printf("Failed to open mailbox %s",
-						   info->vname);
 			mailbox_free(&box);
-			return -1;
+			continue;
 		}
 		sep = mailbox_list_get_hierarchy_sep(info->ns->list);
 		rec = array_append_space(&collected);
