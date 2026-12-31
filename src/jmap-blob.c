@@ -197,7 +197,7 @@ int jmap_blob_read_message(struct mail_user *user, const char *blob_id,
 		mail_search_build_add_all(sargs);
 		mail_search_args_init(sargs, box, FALSE, NULL);
 		t = mailbox_transaction_begin(box, 0, __func__);
-		sctx = mailbox_search_init(t, sargs, NULL, 0, NULL);
+		sctx = mailbox_search_init(t, sargs, NULL, MAIL_FETCH_MESSAGE_PARTS, NULL);
 		if (sctx == NULL) {
 			mail_search_args_deinit(sargs);
 			mail_search_args_unref(&sargs);

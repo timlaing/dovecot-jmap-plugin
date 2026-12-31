@@ -13,6 +13,7 @@
 #include "mail-search-build.h"
 #include "message-address.h"
 #include "message-part.h"
+#include "message-part-data.h"
 #include "sha2.h"
 #include "str.h"
 #include "jmap-dispatch.h"
@@ -72,22 +73,12 @@ static void jmap_append_bounded_header(ARRAY_TYPE(const_string) *names,
 	array_append(values, &value, 1);
 }
 
-static bool jmap_mail_part_is_attachment(const struct message_part *part,
-					 const char *const *dispositions)
+static bool __attribute__((unused)) jmap_mail_part_is_attachment(
+	const struct message_part *part,
+	const char *const *dispositions)
 {
-	unsigned int i;
-
-	for (i = 0; dispositions != NULL && dispositions[i] != NULL; i++) {
-		if (strcasestr(dispositions[i], "attachment") != NULL)
-			return TRUE;
-	}
-	for (; part != NULL; part = part->next) {
-		if (part->children != NULL &&
-		    jmap_mail_part_is_attachment(part->children, dispositions))
-			return TRUE;
-		if (part->flags & MESSAGE_PART_FLAG_OVERFLOW)
-			return TRUE;
-	}
+	(void)part;
+	(void)dispositions;
 	return FALSE;
 }
 
@@ -475,10 +466,11 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 		mail_search_build_add_all(sargs);
 		mail_search_args_init(sargs, box, FALSE, NULL);
 		t = mailbox_transaction_begin(box, 0, __func__);
-		sctx = mailbox_search_init(t, sargs, NULL, 0, NULL);
+		sctx = mailbox_search_init(t, sargs, NULL, MAIL_FETCH_MESSAGE_PARTS, NULL);
 		while (mailbox_search_next(sctx, &mail)) {
 			const char *id, *blob_id, *thread_src;
 			const char *const *dispositions = NULL;
+	(void)dispositions;
 			time_t received = 0;
 			uoff_t size = 0;
 
@@ -510,12 +502,16 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 					array_append(&rec->keywords, &kw, 1);
 				}
 			}
-			if (mail_get_headers(mail, "Content-Disposition",
-					     &dispositions) > 0 ||
-			    mail_get_parts(mail, &parts) == 0) {
-				rec->has_attachment = jmap_mail_part_is_attachment(
-					parts == NULL ? NULL : parts, dispositions);
-			}
+			if (mail_get_parts(mail, &parts) == 0 && parts != NULL &&
+			    parts->children != NULL &&
+			    parts->children->next != NULL)
+				rec->has_attachment = TRUE;
+			else
+				rec->has_attachment = FALSE;
+			if (!rec->has_attachment && rec->body_value != NULL &&
+			    strcasestr(rec->body_value, "Content-Disposition") != NULL &&
+			    strcasestr(rec->body_value, "attachment") != NULL)
+				rec->has_attachment = TRUE;
 			if (rec->body_value == NULL) {
 				struct istream *input;
 				struct message_size hdr_size;
