@@ -179,7 +179,7 @@ CATEGORIES=(
   "core:38"
   "binary:9"
   "mailbox:34"
-  "email:128"
+  "email:144"
   "thread:2"
   "identity:3"
   "submission:5"

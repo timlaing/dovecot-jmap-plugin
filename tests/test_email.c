@@ -8,6 +8,7 @@
 #include "array.h"
 #include "jmap-email.h"
 #include "jmap-json.h"
+#include "jmap-mime.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -21,12 +22,13 @@ int main(void)
 	const char *kw;
 	const char *mid;
 
-	id = jmap_email_id_from_guid("guid-synthetic-1");
-	blob = jmap_email_blob_id_from_guid("guid-synthetic-1");
-	if (strcmp(id, jmap_email_id_from_guid("guid-synthetic-1")) != 0 ||
-	    strcmp(id, jmap_email_id_from_guid("guid-synthetic-2")) == 0 ||
+	id = jmap_email_id_from_raw("guid-synthetic-1", 16);
+	blob = jmap_email_blob_id_from_raw("guid-synthetic-1", 16);
+	if (strcmp(id, jmap_email_id_from_raw("guid-synthetic-1", 16)) != 0 ||
+	    strcmp(id, jmap_email_id_from_raw("guid-synthetic-2", 16)) == 0 ||
 	    strncmp(id, "em_", 3) != 0 ||
-	    strcmp(blob, jmap_email_blob_id_from_guid("guid-synthetic-1")) != 0 ||
+	    strcmp(blob, jmap_email_blob_id_from_raw("guid-synthetic-1",
+						     16)) != 0 ||
 	    strncmp(blob, "bl_", 3) != 0 ||
 	    strstr(id, "guid") != NULL) {
 		fprintf(stderr, "email/blob ID derivation failed\n");
@@ -324,8 +326,37 @@ int main(void)
 			json_tree_unref(&tree);
 		return 1;
 	}
+	{
+		const char *msg = "From: x\r\nTo: y\r\nSubject: t\r\n"
+			"MIME-Version: 1.0\r\n"
+			"Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+			"--b\r\n"
+			"Content-Type: text/plain; charset=UTF-8\r\n"
+			"Content-Transfer-Encoding: quoted-printable\r\n"
+			"Content-Disposition: inline; filename=a.txt\r\n\r\n"
+			"Caf=C3=A9=\r\n soft\r\n"
+			"--b\r\n"
+			"Content-Type: text/plain; charset=UTF-8\r\n"
+			"Content-Transfer-Encoding: base64\r\n\r\n"
+			"dGVzdA==\r\n"
+			"--b--\r\n";
+		struct jmap_mime_part *root = NULL;
+
+		if (jmap_mime_parse_raw(pool, msg, strlen(msg), "bl_test",
+					100, &root) != 0 || root == NULL ||
+		    root->children == NULL ||
+		    root->children->next == NULL ||
+		    root->children->value == NULL ||
+		    strstr(root->children->value, "Caf") == NULL ||
+		    root->children->next->value == NULL ||
+		    strcmp(root->children->next->value, "test") != 0) {
+			fprintf(stderr, "mime raw parse failed\n");
+			pool_unref(&pool);
+			return 1;
+		}
+	}
 	json_tree_unref(&tree);
 	pool_unref(&pool);
-	printf("email/blob IDs and RFC 8621 Email serialization OK\n");
+	printf("email/blob IDs and RFC 8621 Email serialization OK\\n");
 	return 0;
 }
