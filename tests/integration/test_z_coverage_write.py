@@ -411,8 +411,8 @@ def test_mailbox_set_create_cases(env):
         ],
     )
     args = body["methodResponses"][0][1]
-    assert args["notCreated"]["dup2"]["detail"] == "Cannot create mailbox"
-    assert args["notCreated"]["subdup"]["detail"] == "Cannot create mailbox"
+    assert args["notCreated"]["dup2"]["type"] == "alreadyExists"
+    assert args["notCreated"]["subdup"]["type"] == "alreadyExists"
     assert dup_id.startswith("mb_")
     assert child_id.startswith("mb_")
 

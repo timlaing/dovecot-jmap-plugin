@@ -239,6 +239,10 @@ static bool jmap_state_matches(struct mail_user *user, pool_t pool,
 	return strcmp(state, if_in_state) == 0;
 }
 
+static void jmap_mailbox_set_add_new_state(
+	const struct jmap_dispatch_ctx *ctx, pool_t pool,
+	struct json_tree_node *response_args, const char *old_state);
+
 void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 	const struct json_tree_node *args,
 	struct json_tree_node *response_args,
@@ -252,6 +256,9 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 	struct json_tree_node *node;
 	const char *error = NULL, *if_in_state = jmap_arg_str(args, "ifInState");
 	pool_t pool = pool_datastack_create();
+	ARRAY_TYPE(jmap_mailbox_record) mb_records;
+	ARRAY_TYPE(const_string) mb_ids;
+	const char *old_state = NULL;
 
 	if (ctx->mail_user == NULL ||
 	    !jmap_state_matches(ctx->mail_user, pool, "mb", if_in_state,
@@ -261,6 +268,12 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 			"ifInState does not match", call_id);
 		return;
 	}
+	if (jmap_mailbox_list(ctx->mail_user, pool, &mb_records, &error) == 0)
+		old_state = jmap_mailbox_state(pool, ctx->state_dir,
+					       ctx->account_id, &mb_records,
+					       &mb_ids);
+	(void)json_tree_node_add_string(response_args, "oldState",
+		old_state == NULL ? "" : old_state);
 	created = json_tree_node_add_object(response_args, "created");
 	not_created = json_tree_node_add_object(response_args, "notCreated");
 	updated = json_tree_node_add_array(response_args, "updated");
@@ -298,6 +311,25 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 					continue;
 				}
 				vname = t_strconcat(parent_vname, ".", name, NULL);
+			}
+			{
+				bool duplicate = FALSE;
+				unsigned int mi;
+				for (mi = 0; mi < array_count(&mb_records); mi++) {
+					const struct jmap_mailbox_record *r =
+						array_idx(&mb_records, mi);
+					if (strcmp(r->vname, vname) == 0) {
+						duplicate = TRUE;
+						break;
+					}
+				}
+				if (duplicate) {
+					jmap_add_object_error(not_created,
+						client_id,
+						JMAP_ERROR_ALREADY_EXISTS,
+						"Mailbox already exists");
+					continue;
+				}
 			}
 			box = mailbox_alloc_for_user(ctx->mail_user, vname, 0);
 			if (mailbox_create(box, NULL, FALSE) < 0 ||
@@ -396,6 +428,7 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 			mailbox_free(&box);
 		}
 	}
+	jmap_mailbox_set_add_new_state(ctx, pool, response_args, old_state);
 	(void)call_id;
 }
 
@@ -512,6 +545,22 @@ int jmap_expunge_email(struct mail_user *user,
 		(void)mailbox_sync(box, MAILBOX_SYNC_FLAG_EXPUNGE);
 	mailbox_free(&box);
 	return ret;
+}
+
+static void jmap_mailbox_set_add_new_state(
+	const struct jmap_dispatch_ctx *ctx, pool_t pool,
+	struct json_tree_node *response_args, const char *old_state)
+{
+	ARRAY_TYPE(jmap_mailbox_record) records;
+	ARRAY_TYPE(const_string) ids;
+	const char *error = NULL;
+	const char *state = old_state;
+
+	if (jmap_mailbox_list(ctx->mail_user, pool, &records, &error) == 0)
+		state = jmap_mailbox_state(pool, ctx->state_dir,
+					   ctx->account_id, &records, &ids);
+	(void)json_tree_node_add_string(response_args, "newState",
+		state == NULL ? "" : state);
 }
 
 static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,

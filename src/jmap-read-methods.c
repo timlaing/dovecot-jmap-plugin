@@ -310,6 +310,9 @@ void jmap_mailbox_query_handler(const struct jmap_dispatch_ctx *ctx,
 	count = array_count(&ids);
 	array_sort(&ids, jmap_str_cmp_rev);
 	(void)json_tree_node_add_string(response_args, "state", state);
+	(void)json_tree_node_add_string(response_args, "queryState", state);
+	(void)json_tree_node_add_boolean(response_args,
+		"canCalculateChanges", FALSE);
 	if (!jmap_add_pagination(response_args,
 		count == 0 ? NULL : array_front(&ids), count, args)) {
 		jmap_set_method_error(response_args, JMAP_ERROR_ANCHOR_NOT_FOUND,
@@ -573,6 +576,9 @@ void jmap_email_query_handler(const struct jmap_dispatch_ctx *ctx,
 		array_front(&records), array_count(&records),
 		jmap_json_member(args, "sort"), &ids);
 	(void)json_tree_node_add_string(response_args, "state", state);
+	(void)json_tree_node_add_string(response_args, "queryState", state);
+	(void)json_tree_node_add_boolean(response_args,
+		"canCalculateChanges", FALSE);
 	if (!jmap_add_pagination(response_args,
 		count == 0 ? NULL : array_front(&ids), count, args)) {
 		jmap_set_method_error(response_args, JMAP_ERROR_ANCHOR_NOT_FOUND,

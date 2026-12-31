@@ -39,6 +39,9 @@ ARRAY_DEFINE_TYPE(jmap_mailbox_record, struct jmap_mailbox_record);
 const char *jmap_mailbox_role_from_special_use(const char *special_use);
 const char *jmap_mailbox_id_from_guid(const guid_128_t guid);
 struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec);
+struct json_tree *
+jmap_mailbox_serialize_filtered(const struct jmap_mailbox_record *rec,
+				const struct json_tree_node *properties);
 
 int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 		      ARRAY_TYPE(jmap_mailbox_record) *records_r,
