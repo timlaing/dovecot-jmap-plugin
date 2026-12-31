@@ -259,6 +259,7 @@ static const char *jmap_build_message(pool_t pool,
 	const char *subject = jmap_arg_str(args, "subject");
 	const char *from = jmap_arg_str(args, "from");
 	const struct json_tree_node *to_node = jmap_json_member(args, "to");
+	const char *to_str = jmap_json_str(to_node);
 	const struct json_tree_node *body_values =
 		jmap_json_member(args, "bodyValues");
 	const struct json_tree_node *body_structure =
@@ -288,6 +289,10 @@ static const char *jmap_build_message(pool_t pool,
 				str_append(to_hdr, email);
 			}
 		}
+	} else if (to_str != NULL) {
+		if (!jmap_header_safe(to_str))
+			return NULL;
+		str_append(to_hdr, to_str);
 	}
 	if (from == NULL)
 		from = "synthetic@example.invalid";

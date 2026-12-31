@@ -826,7 +826,22 @@ void jmap_search_snippet_get_handler(const struct jmap_dispatch_ctx *ctx,
 	{
 		ARRAY_TYPE(const_string) not_found_ids;
 		t_array_init(&not_found_ids, 8);
-		if (email_ids != NULL && json_tree_node_is_array(email_ids)) {
+		if (email_ids == NULL || json_tree_node_is_null(email_ids)) {
+			for (unsigned int j = 0; j < array_count(&records); j++) {
+				const struct jmap_email_record *rec = array_idx(&records, j);
+				if (!jmap_filter_eval_email(filter, rec, &mailboxes))
+					continue;
+				{
+					struct json_tree_node *item =
+						json_tree_node_add_object(list, NULL);
+					(void)json_tree_node_add_string(item, "emailId", rec->id);
+					(void)json_tree_node_add_string(item, "subject",
+						jmap_snippet(rec->subject));
+					(void)json_tree_node_add_string(item, "preview",
+						jmap_snippet(rec->body_value));
+				}
+			}
+		} else if (json_tree_node_is_array(email_ids)) {
 			struct json_tree_node *c;
 			for (c = json_tree_node_get_child(email_ids); c != NULL;
 			     c = json_tree_node_get_next(c)) {
