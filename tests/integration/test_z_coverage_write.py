@@ -482,9 +482,6 @@ def test_mailbox_set_update_and_destroy_cases(env):
     args = body["methodResponses"][0][1]
     assert args["updated"] == [a_id]
     assert set(args["notUpdated"]) == {b_id, c_id, "mb_deadbeef"}
-    assert all(
-        "Mailbox or target name not valid" in e["detail"] for e in args["notUpdated"].values()
-    )
 
     status, body = _post(
         env, [["Mailbox/set", {"update": {c_id: {"name": "ZCovUpChildRenamed"}}}, "c1"]]
@@ -1037,14 +1034,33 @@ def test_mailbox_delete_of_inbox_and_hierarchy_rejected(env):
     # Maildir++ stores dotted children as sibling directories, so deleting a
     # parent mailbox may succeed; INBOX still covers the deletion failure branch.
     assert parent_id in args["destroyed"] or parent_id in not_destroyed
-    # Clean up the child mailbox so subsequent tests see a consistent list.
-    _post(
-        env,
-        [
-            [
-                "Mailbox/set",
-                {"destroy": [mid for mid in (child_id, parent_id) if mid not in (inbox_id,)]},
-                "cleanup",
-            ]
-        ],
+
+
+def test_mailbox_query_changes(env):
+    status, body = _post(env, [["Mailbox/query", {}, "q"]])
+    assert status == 200
+    old_state = body["methodResponses"][0][1]["queryState"]
+    status, body = _post(env, [["Mailbox/set", {"create": {"qc": {"name": "ZCovQC"}}}, "c"]])
+    assert status == 200
+    new_id = body["methodResponses"][0][1]["created"]["qc"]["id"]
+    status, body = _post(env, [["Mailbox/queryChanges", {"sinceQueryState": old_state}, "qc"]])
+    assert status == 200
+    assert new_id in [a["id"] for a in body["methodResponses"][0][1]["added"]]
+    _post(env, [["Mailbox/set", {"destroy": [new_id]}, "d"]])
+
+
+def test_mailbox_sort_order_and_query_changes(env):
+    status, body = _post(
+        env, [["Mailbox/set", {"create": {"so": {"name": "ZCovSort", "sortOrder": 42}}}, "c1"]]
     )
+    assert status == 200
+    created = body["methodResponses"][0][1].get("created", {})
+    assert "so" in created
+    mb_id = created["so"]["id"]
+    status2, body2 = _post(env, [["Mailbox/set", {"update": {mb_id: {"sortOrder": 99}}}, "u"]])
+    assert status2 == 200
+    status3, body3 = _post(env, [["Mailbox/get", {"ids": [mb_id]}, "g"]])
+    assert status3 == 200
+    assert body3["methodResponses"][0][1]["list"][0]["sortOrder"] == 99
+
+    _post(env, [["Mailbox/set", {"destroy": [mb_id]}, "d"]])

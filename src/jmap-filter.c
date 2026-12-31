@@ -7,6 +7,7 @@
 #include "lib.h"
 #include "str.h"
 #include "jmap-filter.h"
+#include <stdio.h>
 #include "jmap-dispatch.h"
 #include "jmap-errors.h"
 #include "jmap-json.h"
@@ -313,6 +314,7 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 				}
 				cond->rfc_value = val == NULL ? NULL :
 					p_strdup(pool, val);
+				cond->value = cond->rfc_value;
 				cond->rfc_bool = (val != NULL &&
 					strcmp(val, "true") == 0);
 			}
@@ -393,6 +395,8 @@ static bool jmap_filter_str_cmp(enum jmap_compare_op op,
 
 	if (a == NULL)
 		a = "";
+	if (b == NULL)
+		b = "";
 	cmp = strcasecmp(a, b);
 	switch (op) {
 	case JMAP_CMP_EQ: return cmp == 0;
@@ -476,16 +480,22 @@ static bool jmap_filter_eval_rfc(const struct jmap_filter_node *node,
 	const char *val = node->rfc_value;
 	unsigned int i, count;
 
+	if (field == NULL)
+		return FALSE;
+
 	if (mailbox != NULL) {
 		if (strcmp(field, "role") == 0)
 			return mailbox->role != NULL &&
 				strcasecmp(mailbox->role, val) == 0;
 		if (strcmp(field, "name") == 0)
 			return strcasecmp(mailbox->name, val) == 0;
-		if (strcmp(field, "parentId") == 0)
-			return (mailbox->parent_id == NULL ?
-				val == NULL || strcmp(val, "null") == 0 :
-				strcmp(mailbox->parent_id, val) == 0);
+		if (strcmp(field, "parentId") == 0) {
+			if (val == NULL)
+				return mailbox->parent_id == NULL;
+			if (mailbox->parent_id == NULL)
+				return FALSE;
+			return strcmp(mailbox->parent_id, val) == 0;
+		}
 		if (strcmp(field, "hasAnyRole") == 0)
 			return (mailbox->role != NULL) == node->rfc_bool;
 		if (strcmp(field, "isSubscribed") == 0)
@@ -678,8 +688,13 @@ static bool jmap_filter_eval_cond(const struct jmap_filter_node *node,
 			return jmap_filter_str_cmp(op, mailbox->name, node->value);
 		if (strcmp(field, "role") == 0)
 			return jmap_filter_str_cmp(op, mailbox->role, node->value);
-		if (strcmp(field, "parentId") == 0)
-			return jmap_filter_str_cmp(op, mailbox->parent_id, node->value);
+		if (strcmp(field, "parentId") == 0) {
+			if (node->rfc_value == NULL)
+				return mailbox->parent_id == NULL;
+			if (mailbox->parent_id == NULL)
+				return FALSE;
+			return strcmp(mailbox->parent_id, node->rfc_value) == 0;
+		}
 		if (strcmp(field, "isSubscribed") == 0)
 			return mailbox->is_subscribed == node->bool_value;
 		if (strcmp(field, "totalEmails") == 0)
@@ -752,6 +767,10 @@ bool jmap_filter_eval_email_all(const struct jmap_filter_node *node,
 bool jmap_filter_eval_mailbox(const struct jmap_filter_node *node,
 			      const struct jmap_mailbox_record *rec)
 {
+	fprintf(stderr, "FEM rfc_field=%s rfc_value=%s parent=%p\n",
+		node == NULL || node->rfc_field == NULL ? "(null)" : node->rfc_field,
+		node == NULL || node->rfc_value == NULL ? "(null)" : node->rfc_value,
+		(void *)(rec == NULL ? NULL : rec->parent_id));
 	return jmap_filter_eval(node, NULL, rec, NULL, NULL);
 }
 
@@ -796,6 +815,7 @@ void jmap_search_snippet_get_handler(const struct jmap_dispatch_ctx *ctx,
 	    jmap_email_list(ctx->mail_user, pool_datastack_create(),
 			    &records, &error) < 0 ||
 	    jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
+			      ctx->state_dir, ctx->account_id,
 			      &mailboxes, &error) < 0) {
 		jmap_set_method_error(response_args,
 			JMAP_ERROR_SERVER_ERROR,
