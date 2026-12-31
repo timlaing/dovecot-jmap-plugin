@@ -258,22 +258,49 @@ static const char *jmap_build_message(pool_t pool,
 {
 	const char *subject = jmap_arg_str(args, "subject");
 	const char *from = jmap_arg_str(args, "from");
-	const char *to = jmap_arg_str(args, "to");
+	const struct json_tree_node *to_node = jmap_json_member(args, "to");
 	const struct json_tree_node *body_values =
 		jmap_json_member(args, "bodyValues");
 	const struct json_tree_node *body_structure =
 		jmap_json_member(args, "bodyStructure");
 	string_t *msg = t_str_new(512);
+	string_t *to_hdr = t_str_new(128);
 	unsigned int boundary_seq = 0;
 
+	if (to_node != NULL && json_tree_node_is_array(to_node)) {
+		struct json_tree_node *a;
+		bool first = TRUE;
+		for (a = json_tree_node_get_child(to_node); a != NULL;
+		     a = json_tree_node_get_next(a)) {
+			const char *name = jmap_arg_str(a, "name");
+			const char *email = jmap_arg_str(a, "email");
+			if (email == NULL)
+				continue;
+			if (!first)
+				str_append(to_hdr, ", ");
+			first = FALSE;
+			if (name != NULL && name[0] != '\0') {
+				str_append(to_hdr, name);
+				str_append(to_hdr, " <");
+				str_append(to_hdr, email);
+				str_append_c(to_hdr, '>');
+			} else {
+				str_append(to_hdr, email);
+			}
+		}
+	}
+	if (from == NULL)
+		from = "synthetic@example.invalid";
 	if (!jmap_header_safe(subject) || !jmap_header_safe(from) ||
-	    !jmap_header_safe(to)) {
+	    !jmap_header_safe(str_c(to_hdr))) {
 		return NULL;
 	}
 	str_append(msg, "From: ");
-	str_append(msg, from == NULL ? "synthetic@example.invalid" : from);
-	str_append(msg, "\r\nTo: ");
-	str_append(msg, to == NULL ? "alice@example.invalid" : to);
+	str_append(msg, from);
+	if (str_len(to_hdr) > 0) {
+		str_append(msg, "\r\nTo: ");
+		str_append(msg, str_c(to_hdr));
+	}
 	str_append(msg, "\r\nSubject: ");
 	str_append(msg, subject == NULL ? "(no subject)" : subject);
 	{
