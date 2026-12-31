@@ -12,6 +12,7 @@
 #include "mail-search.h"
 #include "mail-search-build.h"
 #include "message-address.h"
+#include "message-date.h"
 #include "message-part.h"
 #include "message-part-data.h"
 #include "sha2.h"
@@ -118,7 +119,8 @@ static const char *jmap_iso_utc(time_t t)
 static void jmap_serialize_addresses(struct json_tree_node *root,
 				     const char *name, const char *value)
 {
-	struct json_tree_node *arr = json_tree_node_add_array(root, name);
+	struct json_tree_node *arr = name == NULL ? root :
+		json_tree_node_add_array(root, name);
 	struct message_address *addr;
 
 	if (value == NULL)
@@ -146,7 +148,8 @@ static void jmap_serialize_addresses(struct json_tree_node *root,
 static void jmap_serialize_message_ids(struct json_tree_node *root,
 				       const char *name, const char *value)
 {
-	struct json_tree_node *arr = json_tree_node_add_array(root, name);
+	struct json_tree_node *arr = name == NULL ? root :
+		json_tree_node_add_array(root, name);
 	const char *p = value;
 
 	while (p != NULL && *p != '\0') {
@@ -231,20 +234,133 @@ static bool jmap_want_property(const struct json_tree_node *properties,
 	return FALSE;
 }
 
-static void jmap_serialize_urls(struct json_tree_node *root,
-				const char *name, const char *value)
+static bool jmap_extract_urls(const char *value, ARRAY_TYPE(const_string) *urls)
 {
-	struct json_tree_node *arr = json_tree_node_add_array(root, name);
 	const char *p = value;
 
 	while ((p = strchr(p, '<')) != NULL) {
 		const char *gt = strchr(p + 1, '>');
+		const char *url;
 		if (gt == NULL)
 			break;
-		(void)json_tree_node_add_string(arr, NULL,
-			t_strndup(p + 1, (size_t)(gt - p - 1)));
+		url = t_strndup(p + 1, (size_t)(gt - p - 1));
+		if (strncasecmp(url, "http://", 7) == 0 ||
+		    strncasecmp(url, "https://", 8) == 0 ||
+		    strncasecmp(url, "mailto:", 7) == 0)
+			array_append(urls, &url, 1);
 		p = gt + 1;
 	}
+	return array_count(urls) > 0;
+}
+
+/* Emit a single header instance in the requested RFC 8621 form. Returns FALSE
+   when the value cannot be parsed for the requested form. */
+static bool jmap_add_header_form(struct json_tree_node *parent,
+				 const char *name, const char *form,
+				 const char *value)
+{
+	if (strcmp(form, "asAddresses") == 0) {
+		jmap_serialize_addresses(parent, name, value);
+		return TRUE;
+	}
+	if (strcmp(form, "asMessageIds") == 0) {
+		jmap_serialize_message_ids(parent, name, value);
+		return TRUE;
+	}
+	if (strcmp(form, "asDate") == 0) {
+		time_t ts = 0;
+		int tz = 0;
+		if (!message_date_parse((const unsigned char *)value,
+					strlen(value), &ts, &tz))
+			return FALSE;
+		(void)json_tree_node_add_string(parent, name, jmap_iso_utc(ts));
+		return TRUE;
+	}
+	if (strcmp(form, "asURLs") == 0) {
+		ARRAY_TYPE(const_string) urls;
+		struct json_tree_node *arr;
+		const char *const *v;
+		unsigned int n;
+
+		t_array_init(&urls, 4);
+		if (!jmap_extract_urls(value, &urls))
+			return FALSE;
+		arr = name == NULL ? parent : json_tree_node_add_array(parent, name);
+		v = array_get(&urls, &n);
+		for (unsigned int i = 0; i < n; i++)
+			(void)json_tree_node_add_string(arr, NULL, v[i]);
+		return TRUE;
+	}
+	if (strcmp(form, "asGroupedAddresses") == 0) {
+		struct json_tree_node *groups = name == NULL ? parent :
+			json_tree_node_add_array(parent, name);
+		const char *gcolon = strchr(value, ':');
+		const char *gsemi = gcolon == NULL ? NULL : strchr(gcolon, ';');
+		struct message_address *addr;
+		struct json_tree_node *group = NULL;
+		bool any_group = FALSE, has_group = FALSE;
+		const char *parse_str = value;
+
+		if (gcolon != NULL && gsemi != NULL) {
+			group = json_tree_node_add_object(groups, NULL);
+			(void)json_tree_node_add_string(group, "name",
+				t_strndup(value, (size_t)(gcolon - value)));
+			(void)json_tree_node_add_array(group, "addresses");
+			any_group = has_group = TRUE;
+			parse_str = t_strndup(gcolon + 1,
+				(size_t)(gsemi - gcolon - 1));
+		}
+		addr = message_address_parse(pool_datastack_create(),
+			(const unsigned char *)parse_str, strlen(parse_str),
+			64, 0);
+
+		for (; addr != NULL; addr = addr->next) {
+			struct json_tree_node *obj;
+			string_t *email = t_str_new(128);
+
+			if (addr->mailbox == NULL || addr->mailbox[0] == '\0') {
+				if (addr->name != NULL && addr->name[0] != '\0') {
+					group = json_tree_node_add_object(groups, NULL);
+					(void)json_tree_node_add_string(group, "name",
+						addr->name);
+					(void)json_tree_node_add_array(group, "addresses");
+					has_group = any_group = TRUE;
+				} else {
+					group = NULL;
+					has_group = FALSE;
+				}
+				continue;
+			}
+			str_append(email, addr->mailbox);
+			if (addr->domain != NULL && addr->domain[0] != '\0') {
+				str_append_c(email, '@');
+				str_append(email, addr->domain);
+			}
+			if (!any_group) {
+				if (group == NULL) {
+					group = json_tree_node_add_object(
+						groups, NULL);
+					(void)json_tree_node_add_null(group,
+						"name");
+					(void)json_tree_node_add_array(group,
+						"addresses");
+				}
+				obj = json_tree_node_add_object(
+					json_tree_node_get_member(group,
+						"addresses"), NULL);
+			} else {
+				obj = json_tree_node_add_object(has_group ?
+					json_tree_node_get_member(group,
+						"addresses") : groups, NULL);
+			}
+			(void)json_tree_node_add_string(obj, "name",
+				addr->name == NULL ? "" : addr->name);
+			(void)json_tree_node_add_string(obj, "email", str_c(email));
+		}
+		return TRUE;
+	}
+	(void)json_tree_node_add_string(parent, name, value);
+	return TRUE;
 }
 
 static void jmap_serialize_custom_header(struct json_tree_node *root,
@@ -253,39 +369,52 @@ static void jmap_serialize_custom_header(struct json_tree_node *root,
 {
 	const char *wanted = prop + strlen("header:");
 	const char *colon = strrchr(wanted, ':');
-	const char *form = colon == NULL ? "asText" : colon + 1;
-	const char *value = NULL;
-	unsigned int i, count = array_count(&rec->header_names);
+	const char *form = "asText";
+	const char *const *values;
+	unsigned int i, count = array_count(&rec->header_names), matches = 0;
+	bool all = FALSE;
+	ARRAY_TYPE(const_string) found;
 
-	if (colon != NULL)
+	t_array_init(&found, 4);
+	if (colon != NULL && strcmp(colon + 1, "all") == 0) {
+		all = TRUE;
 		wanted = t_strndup(wanted, (size_t)(colon - wanted));
+		colon = strrchr(wanted, ':');
+	}
+	if (colon != NULL) {
+		const char *suffix = colon + 1;
+		if (strcmp(suffix, "asAddresses") == 0 ||
+		    strcmp(suffix, "asMessageIds") == 0 ||
+		    strcmp(suffix, "asDate") == 0 ||
+		    strcmp(suffix, "asURLs") == 0 ||
+		    strcmp(suffix, "asGroupedAddresses") == 0)
+			form = suffix;
+		wanted = t_strndup(wanted, (size_t)(colon - wanted));
+	}
 	for (i = 0; i < count; i++) {
 		const char *const *names = array_idx(&rec->header_names, i);
-		const char *const *values = array_idx(&rec->header_values, i);
-		if (strcasecmp(*names, wanted) == 0) {
-			value = *values;
-			break;
-		}
+		if (strcasecmp(*names, wanted) == 0)
+			array_append(&found, array_idx(&rec->header_values, i), 1);
 	}
-	if (value == NULL)
+	values = array_get(&found, &matches);
+	if (matches == 0) {
+		if (all)
+			(void)json_tree_node_add_array(root, prop);
+		else
+			(void)json_tree_node_add_null(root, prop);
 		return;
-	if (strcmp(form, "asAddresses") == 0)
-		jmap_serialize_addresses(root, prop, value);
-	else if (strcmp(form, "asMessageIds") == 0)
-		jmap_serialize_message_ids(root, prop, value);
-	else if (strcmp(form, "asDate") == 0)
-		(void)json_tree_node_add_string(root, prop, value);
-	else if (strcmp(form, "asURLs") == 0)
-		jmap_serialize_urls(root, prop, value);
-	else if (strcmp(form, "asGroupedAddresses") == 0) {
-		struct json_tree_node *groups =
+	}
+	if (all) {
+		struct json_tree_node *arr =
 			json_tree_node_add_array(root, prop);
-		struct json_tree_node *group =
-			json_tree_node_add_object(groups, NULL);
-		(void)json_tree_node_add_null(group, "name");
-		jmap_serialize_addresses(group, "addresses", value);
-	} else
-		(void)json_tree_node_add_string(root, prop, value);
+		for (i = 0; i < matches; i++) {
+			if (!jmap_add_header_form(arr, NULL, form, values[i]))
+				(void)json_tree_node_add_null(arr, NULL);
+		}
+		return;
+	}
+	if (!jmap_add_header_form(root, prop, form, values[matches - 1]))
+		(void)json_tree_node_add_null(root, prop);
 }
 
 struct json_tree *jmap_email_serialize(const struct jmap_email_record *rec)
@@ -319,10 +448,19 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 	if (jmap_want_property(properties, "receivedAt"))
 		(void)json_tree_node_add_string(root, "receivedAt",
 			jmap_iso_utc(rec->received_at));
-	if (jmap_want_property(properties, "sentAt"))
+	if (jmap_want_property(properties, "sentAt")) {
+		time_t sent = rec->received_at;
+		if (rec->date != NULL) {
+			int tz = 0;
+			time_t parsed = 0;
+			if (message_date_parse(
+				(const unsigned char *)rec->date,
+				strlen(rec->date), &parsed, &tz))
+				sent = parsed;
+		}
 		(void)json_tree_node_add_string(root, "sentAt",
-			rec->date == NULL ? jmap_iso_utc(rec->received_at) :
-			rec->date);
+			jmap_iso_utc(sent));
+	}
 	if (jmap_want_property(properties, "subject") && rec->subject != NULL)
 		(void)json_tree_node_add_string(root, "subject", rec->subject);
 	if (jmap_want_property(properties, "from"))
@@ -479,6 +617,71 @@ static void jmap_collect_headers(struct mail *mail, pool_t pool,
 				if (strcmp(wanted[i], "Content-Disposition") == 0 &&
 				    strcasestr(val, "attachment") != NULL)
 					rec->has_attachment = TRUE;
+			}
+		}
+	}
+	/* Collect additional headers from the raw header block so arbitrary
+	   header:<name> properties can be resolved. */
+	{
+		struct istream *input;
+		struct message_size hdr_size;
+		const unsigned char *data;
+		size_t size = 0;
+
+		if (mail_get_stream(mail, &hdr_size, NULL, &input) == 0) {
+			(void)i_stream_read(input);
+			data = i_stream_get_data(input, &size);
+			if (data != NULL) {
+				size_t limit = size < hdr_size.physical_size ?
+					size : hdr_size.physical_size;
+				size_t pos = 0;
+				while (pos < limit) {
+					const unsigned char *eol = memchr(data + pos,
+						'\n', limit - pos);
+					size_t line_len = eol == NULL ? limit - pos :
+						(size_t)(eol - data - pos);
+					const char *line = (const char *)data + pos;
+					const char *colon;
+					unsigned int k, n;
+
+					if (line_len > 0 && line[line_len - 1] == '\r')
+						line_len--;
+					if (line_len == 0)
+						break;
+					colon = memchr(line, ':', line_len);
+					pos = eol == NULL ? limit :
+						(size_t)(eol - data) + 1;
+					if (colon == NULL || colon == line)
+						continue;
+					{
+						const char *name = t_strndup(line,
+							(size_t)(colon - line));
+						const char *val = colon + 1;
+						size_t vlen = line_len -
+							(size_t)(colon - line) - 1;
+						bool seen = FALSE;
+
+						while (vlen > 0 && (*val == ' ' ||
+								   *val == '\t')) {
+							val++; vlen--;
+						}
+						n = array_count(&rec->header_names);
+						for (k = 0; k < n; k++) {
+							const char *const *e =
+								array_idx(&rec->header_names, k);
+							if (strcasecmp(*e, name) == 0) {
+								seen = TRUE;
+								break;
+							}
+						}
+						if (!seen)
+							jmap_append_bounded_header(
+								&rec->header_names,
+								&rec->header_values,
+								p_strdup(pool, name),
+								t_strndup(val, vlen), pool);
+					}
+				}
 			}
 		}
 	}

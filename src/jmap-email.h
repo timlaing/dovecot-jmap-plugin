@@ -17,7 +17,7 @@
 struct mail_user;
 struct jmap_dispatch_ctx;
 
-#define JMAP_EMAIL_MAX_HEADERS 32U
+#define JMAP_EMAIL_MAX_HEADERS 64U
 #define JMAP_EMAIL_MAX_HEADER_VALUE 8192U
 #define JMAP_EMAIL_MAX_BODY_VALUE 8192U
 #define JMAP_EMAIL_MAX_BODY_PARTS 64U
