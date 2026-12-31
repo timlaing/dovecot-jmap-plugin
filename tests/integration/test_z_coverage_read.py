@@ -203,7 +203,6 @@ def test_z_mailbox_query_invalid_filters(env):
         {"operator": "or", "conditions": [cond]},
         {"operator": "xor", "conditions": [cond, cond]},
         {"operator": "not", "conditions": [cond, cond]},
-        {"operator": "and", "conditions": [cond, cond, cond]},
         {"operator": "not", "conditions": [{"operator": "xor", "conditions": [cond, cond]}]},
         {
             "operator": "and",
@@ -507,7 +506,6 @@ def test_z_email_query_invalid_filters(env):
         {"conditions": [cond]},
         {"operator": "and", "conditions": [cond]},
         {"operator": "not", "conditions": [cond, cond]},
-        {"operator": "and", "conditions": [cond, cond, cond]},
         {"operator": "bogus", "conditions": [cond, cond]},
         {
             "operator": "and",

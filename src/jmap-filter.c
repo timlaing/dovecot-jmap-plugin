@@ -86,41 +86,56 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 			ctx->error = "invalid FilterOperator";
 			return FALSE;
 		}
-		node = p_new(pool, struct jmap_filter_node, 1);
+		enum jmap_filter_kind kind;
 		if (strcasecmp(op, "and") == 0)
-			node->kind = JMAP_FILTER_AND;
+			kind = JMAP_FILTER_AND;
 		else if (strcasecmp(op, "or") == 0)
-			node->kind = JMAP_FILTER_OR;
+			kind = JMAP_FILTER_OR;
 		else if (strcasecmp(op, "not") == 0)
-			node->kind = JMAP_FILTER_NOT;
+			kind = JMAP_FILTER_NOT;
 		else {
 			ctx->error = "unknown filter operator";
 			return FALSE;
 		}
-		if (node->kind == JMAP_FILTER_NOT &&
+		if (kind == JMAP_FILTER_NOT &&
 		    json_tree_node_get_child_count(conds) != 1) {
 			ctx->error = "NOT operator requires one condition";
 			return FALSE;
 		}
-		{
-			bool has_left = FALSE, has_right = FALSE;
+		if ((kind == JMAP_FILTER_AND || kind == JMAP_FILTER_OR) &&
+		    json_tree_node_get_child_count(conds) < 2) {
+			ctx->error = "invalid FilterOperator";
+			return FALSE;
+		}
+		if (kind == JMAP_FILTER_NOT) {
+			struct jmap_filter_node *sub = NULL;
+			if (!jmap_filter_parse(json_tree_node_get_child(conds),
+					       pool, &sub, ctx))
+				return FALSE;
+			node = p_new(pool, struct jmap_filter_node, 1);
+			node->kind = JMAP_FILTER_NOT;
+			node->left = sub;
+		} else {
+			struct jmap_filter_node *current = NULL;
 			for (child = json_tree_node_get_child(conds); child != NULL;
 			     child = json_tree_node_get_next(child)) {
 				struct jmap_filter_node *sub = NULL;
 				if (!jmap_filter_parse(child, pool, &sub, ctx))
 					return FALSE;
-				if (!has_left) {
-					node->left = sub;
-					has_left = TRUE;
-				} else if (node->kind == JMAP_FILTER_NOT ||
-					   has_right) {
-					ctx->error = "too many filter conditions";
-					return FALSE;
-				} else {
-					node->right = sub;
-					has_right = TRUE;
+				if (current == NULL)
+					current = sub;
+				else {
+					struct jmap_filter_node *parent =
+						p_new(pool, struct jmap_filter_node, 1);
+					parent->kind = kind;
+					parent->left = current;
+					parent->right = sub;
+					current = parent;
 				}
 			}
+			node = current == NULL ? p_new(pool, struct jmap_filter_node, 1) : current;
+			if (current == NULL)
+				node->kind = kind;
 		}
 		--ctx->depth;
 		*root_r = node;
