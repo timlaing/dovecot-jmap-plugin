@@ -339,6 +339,38 @@ int main(void)
 		fprintf(stderr, "header/body RFC shorthand filters failed\n");
 		return 1;
 	}
+	if (!parse_filter(pool, "{\"text\":\"zzz\"}", &root)) {
+		fprintf(stderr, "A parse\n");
+		return 1;
+	}
+	if (jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "A eval\n");
+		return 1;
+	}
+	if (!parse_filter(pool, "{\"someInThreadHaveKeyword\":\"$answered\"}", &root)) {
+		fprintf(stderr, "B parse\n");
+		return 1;
+	}
+	if (jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "B eval\n");
+		return 1;
+	}
+	if (!parse_filter(pool, "{\"noneInThreadHaveKeyword\":\"$answered\"}", &root)) {
+		fprintf(stderr, "C parse\n");
+		return 1;
+	}
+	if (!jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "C eval\n");
+		return 1;
+	}
+	if (!parse_filter(pool, "{\"text\":\"zzz\"}", &root)) {
+		fprintf(stderr, "D parse\n");
+		return 1;
+	}
+	if (jmap_filter_eval_mailbox(root, &mbox)) {
+		fprintf(stderr, "D mailbox eval\n");
+		return 1;
+	}
 	if (!parse_filter(pool,
 		"{\"and\":[{\"hasKeyword\":\"$seen\"},{\"minSize\":100}]}",
 		&root) || !jmap_filter_eval_email(root, &email, NULL) ||

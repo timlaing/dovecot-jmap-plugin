@@ -22,7 +22,10 @@ static bool jmap_filter_valid_field(const char *field, bool mailbox)
 	static const char *const email_fields[] = {
 		"from", "to", "subject", "body", "size", "receivedAt",
 		"hasAttachment", "mailboxIds", "keywords",
-		"inMailbox", "inMailboxOtherThan", NULL
+		"inMailbox", "inMailboxOtherThan", "before", "after",
+		"minSize", "maxSize", "hasKeyword", "notKeyword", "text",
+		"cc", "bcc", "header", "someInThreadHaveKeyword",
+		"noneInThreadHaveKeyword", NULL
 	};
 	static const char *const mailbox_fields[] = {
 		"name", "role", "parentId", "isSubscribed", "totalEmails",

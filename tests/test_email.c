@@ -56,6 +56,26 @@ int main(void)
 		array_append(&rec.header_names, &name, 1);
 		array_append(&rec.header_values, &val, 1);
 	}
+	{
+		const char *name = "Cc", *val = "carol@example.invalid";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
+	{
+		const char *name = "Bcc", *val = "bcc@example.invalid";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
+	{
+		const char *name = "In-Reply-To", *val = "<parent@example.invalid>";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
+	{
+		const char *name = "References", *val = "<root@example.invalid>";
+		array_append(&rec.header_names, &name, 1);
+		array_append(&rec.header_values, &val, 1);
+	}
 	tree = jmap_email_serialize(&rec);
 	if (tree == NULL) {
 		fprintf(stderr, "Email serialization failed\n");

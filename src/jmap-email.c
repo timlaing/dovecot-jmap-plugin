@@ -502,12 +502,25 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 					array_append(&rec->keywords, &kw, 1);
 				}
 			}
+			rec->has_attachment = FALSE;
 			if (mail_get_parts(mail, &parts) == 0 && parts != NULL &&
 			    parts->children != NULL &&
 			    parts->children->next != NULL)
 				rec->has_attachment = TRUE;
-			else
-				rec->has_attachment = FALSE;
+			{
+				const char *const *dispositions = NULL;
+				if (mail_get_headers(mail, "Content-Disposition",
+						     &dispositions) > 0) {
+					unsigned int d;
+					for (d = 0; dispositions[d] != NULL; d++) {
+						if (strcasestr(dispositions[d],
+							"attachment") != NULL) {
+							rec->has_attachment = TRUE;
+							break;
+						}
+					}
+				}
+			}
 			if (!rec->has_attachment && rec->body_value != NULL &&
 			    strcasestr(rec->body_value, "Content-Disposition") != NULL &&
 			    strcasestr(rec->body_value, "attachment") != NULL)
