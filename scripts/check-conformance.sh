@@ -180,7 +180,7 @@ CATEGORIES=(
   "binary:9"
   "mailbox:45"
   "email:144"
-  "thread:2"
+  "thread:9"
   "identity:3"
   "submission:5"
   "search-snippet:1"

@@ -867,19 +867,129 @@ void jmap_thread_get_handler(const struct jmap_dispatch_ctx *ctx,
 	}
 	list = json_tree_node_add_array(response_args, "list");
 	not_found = json_tree_node_add_array(response_args, "notFound");
-	for (i = 0; i < array_count(&records); i++) {
-		struct json_tree_node *thread;
-		rec = array_idx(&records, i);
-		thread = json_tree_node_add_object(list, NULL);
-		(void)json_tree_node_add_string(thread, "id", rec->thread_id);
+	{
+		ARRAY_TYPE(const_string) entries, tids;
+		pool_t pool = pool_datastack_create();
+		t_array_init(&entries, array_count(&records));
+		p_array_init(&tids, pool, array_count(&records));
+		for (unsigned int i = 0; i < array_count(&records); i++) {
+			const struct jmap_email_record *r =
+				array_idx(&records, i);
+			const char *entry = t_strdup_printf("%s:%s",
+				r->thread_id, r->id);
+			const char *tid = r->thread_id;
+			array_append(&entries, &entry, 1);
+			array_append(&tids, &tid, 1);
+		}
 		{
-			struct json_tree_node *emails =
-				json_tree_node_add_array(thread, "emailIds");
-			(void)json_tree_node_add_string(emails, NULL, rec->id);
+			const char *thread_state = jmap_state_compute(pool, "th",
+				array_count(&entries) == 0 ? NULL :
+				array_front(&entries),
+				array_count(&entries));
+			jmap_state_journal_put(ctx->state_dir, ctx->account_id,
+				thread_state,
+				array_count(&tids) == 0 ? NULL :
+				array_front(&tids),
+				array_count(&tids));
+			(void)json_tree_node_add_string(response_args, "state",
+				thread_state);
 		}
 	}
-	(void)ids_node;
-	(void)not_found;
+	/* Collect unique thread ids requested. */
+	{
+		ARRAY_TYPE(const_string) requested;
+		bool ids_all = ids_node == NULL || json_tree_node_is_null(ids_node);
+
+		t_array_init(&requested, 16);
+		if (!ids_all && json_tree_node_is_array(ids_node)) {
+			struct json_tree_node *c;
+			for (c = json_tree_node_get_child(ids_node); c != NULL;
+			     c = json_tree_node_get_next(c)) {
+				const char *tid = jmap_json_str(c);
+				if (tid != NULL)
+					array_append(&requested, &tid, 1);
+			}
+		}
+		if (ids_all) {
+			/* Return all unique threads. */
+			ARRAY_TYPE(const_string) seen;
+			t_array_init(&seen, 16);
+			for (i = 0; i < array_count(&records); i++) {
+				rec = array_idx(&records, i);
+				bool already = FALSE;
+				for (unsigned int s = 0; s < array_count(&seen); s++) {
+					if (strcmp(*array_idx(&seen, s),
+						   rec->thread_id) == 0) {
+						already = TRUE;
+						break;
+					}
+				}
+				if (already)
+					continue;
+				{
+					const char *tid = rec->thread_id;
+					array_append(&seen, &tid, 1);
+				}
+				{
+					struct json_tree_node *thread =
+						json_tree_node_add_object(list, NULL);
+					(void)json_tree_node_add_string(thread, "id",
+						rec->thread_id);
+					{
+						struct json_tree_node *emails =
+							json_tree_node_add_array(
+								thread, "emailIds");
+						/* add all emails in this thread */
+						for (unsigned int j = 0;
+						     j < array_count(&records);
+						     j++) {
+							const struct jmap_email_record *r2 =
+								array_idx(&records, j);
+							if (strcmp(r2->thread_id,
+								rec->thread_id) == 0)
+								(void)json_tree_node_add_string(
+									emails, NULL, r2->id);
+						}
+					}
+				}
+			}
+		} else {
+			for (unsigned int r = 0; r < array_count(&requested); r++) {
+				const char *tid = *array_idx(&requested, r);
+				bool found = FALSE;
+				for (i = 0; i < array_count(&records); i++) {
+					rec = array_idx(&records, i);
+					if (strcmp(rec->thread_id, tid) != 0)
+						continue;
+					if (!found) {
+						struct json_tree_node *thread =
+							json_tree_node_add_object(
+								list, NULL);
+						(void)json_tree_node_add_string(
+							thread, "id", rec->thread_id);
+						{
+							struct json_tree_node *emails =
+								json_tree_node_add_array(
+									thread, "emailIds");
+							for (unsigned int j = 0;
+							     j < array_count(&records);
+							     j++) {
+								const struct jmap_email_record *r2 =
+									array_idx(&records, j);
+								if (strcmp(r2->thread_id,
+									rec->thread_id) == 0)
+									(void)json_tree_node_add_string(
+										emails, NULL, r2->id);
+							}
+						}
+						found = TRUE;
+					}
+				}
+				if (!found)
+					(void)json_tree_node_add_string(not_found, NULL, tid);
+			}
+		}
+	}
 }
 
 void jmap_thread_changes_handler(const struct jmap_dispatch_ctx *ctx,
