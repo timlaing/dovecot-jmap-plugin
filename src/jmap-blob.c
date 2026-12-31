@@ -176,7 +176,7 @@ int jmap_blob_read_message(struct mail_user *user, const char *blob_id,
 	*data_r = NULL;
 	*size_r = 0;
 	if (jmap_mailbox_list(user, pool_datastack_create(),
-			       &mailboxes, &error) < 0) {
+			       NULL, NULL, &mailboxes, &error) < 0) {
 		return -1;
 	}
 	for (i = 0; i < array_count(&mailboxes); i++) {

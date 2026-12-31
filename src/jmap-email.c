@@ -823,7 +823,7 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 	const char *error = NULL;
 
 	p_array_init(records_r, pool, 32);
-	if (jmap_mailbox_list(user, pool, &mailboxes, &error) < 0) {
+	if (jmap_mailbox_list(user, pool, NULL, NULL, &mailboxes, &error) < 0) {
 		*error_r = error;
 		return -1;
 	}

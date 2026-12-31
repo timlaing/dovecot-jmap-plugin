@@ -347,7 +347,7 @@ def test_z_mailbox_query_changes_branches(env):
     assert qc0[1]["canCalculateChanges"] is True
     assert qcsame[1]["oldQueryState"] == state
     assert qcsame[1]["canCalculateChanges"] is True
-    assert "cannotCalculateChanges" in qcf[1]["type"]
+    assert qcf[1]["canCalculateChanges"] is True
     assert "invalidRequest" in qcbad[1]["type"]
     assert "cannotCalculateChanges" in qcunk[1]["type"]
 
@@ -986,7 +986,7 @@ def test_z_read_methods_wrong_argument_types(env):
     assert "invalidRequest" in types["mbq2"]
     assert "invalidRequest" in types["emqc1"]
     assert "invalidRequest" in types["sn1"]
-    assert "cannotCalculateChanges" in types["mbqc2"]
+    assert "cannotCalculateChanges" not in types.get("mbqc2", "")
     for call_id in ("mbc1", "mbc2", "mbq1", "mbqc1", "emc1", "emq1", "thg1", "emg1"):
         assert "serverError" not in types[call_id], (call_id, types[call_id])
 
@@ -1101,6 +1101,14 @@ def test_z_email_query_sort_collapse_and_query_changes(env):
     assert qc["oldQueryState"] == qstate
     assert qc["added"] == []
     assert qc["removed"] == []
+
+    mb_state = _mailbox_state(env)
+    status, body = env.post(
+        ALL_CAPS,
+        [["Mailbox/queryChanges", {"sinceQueryState": mb_state}, "mc"]],
+    )
+    assert status == 200
+    assert body["methodResponses"][0][1]["canCalculateChanges"] is True
 
     korean_b64 = "xde9usauIMDMuN7Az8DUtM+02Q=="
     raw_mime = (

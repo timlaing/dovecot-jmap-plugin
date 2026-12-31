@@ -48,7 +48,7 @@ static bool jmap_find_mailbox_vname(struct mail_user *user, pool_t pool,
 	const struct jmap_mailbox_record *rec;
 	unsigned int i;
 
-	if (jmap_mailbox_list(user, pool, &mailboxes, error_r) < 0)
+	if (jmap_mailbox_list(user, pool, NULL, NULL, &mailboxes, error_r) < 0)
 		return FALSE;
 	for (i = 0; i < array_count(&mailboxes); i++) {
 		rec = array_idx(&mailboxes, i);
@@ -353,7 +353,7 @@ static bool jmap_state_matches(struct mail_user *user, pool_t pool,
 	if (if_in_state == NULL)
 		return TRUE;
 	if (strcmp(kind, "mb") == 0) {
-		if (jmap_mailbox_list(user, pool, &mboxes, &error) < 0)
+		if (jmap_mailbox_list(user, pool, NULL, NULL, &mboxes, &error) < 0)
 			return FALSE;
 		state = jmap_mailbox_state(pool, state_dir, account_id,
 					   &mboxes, &ids);
@@ -399,7 +399,7 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 			"ifInState does not match", call_id);
 		return;
 	}
-	if (jmap_mailbox_list(ctx->mail_user, pool, &mb_records, &error) == 0)
+	if (jmap_mailbox_list(ctx->mail_user, pool, ctx->state_dir, ctx->account_id, &mb_records, &error) == 0)
 		old_state = jmap_mailbox_state(pool, ctx->state_dir,
 					       ctx->account_id, &mb_records,
 					       &mb_ids);
@@ -415,6 +415,9 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 	node = jmap_json_member(args, "create");
 	if (node != NULL && json_tree_node_is_object(node)) {
 		struct json_tree_node *child;
+		ARRAY_TYPE(const_string) created_vnames;
+
+		t_array_init(&created_vnames, 8);
 		for (child = json_tree_node_get_child(node); child != NULL;
 		     child = json_tree_node_get_next(child)) {
 			const char *client_id = json_tree_node_get_name(child);
@@ -454,6 +457,17 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 						break;
 					}
 				}
+				if (!duplicate) {
+					for (mi = 0;
+					     mi < array_count(&created_vnames);
+					     mi++) {
+						if (strcmp(*array_idx(&created_vnames,
+								     mi), vname) == 0) {
+							duplicate = TRUE;
+							break;
+						}
+					}
+				}
 				if (duplicate) {
 					jmap_add_object_error(not_created,
 						client_id,
@@ -476,12 +490,28 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 			{
 				const char *id = p_strdup(pool,
 					jmap_mailbox_id_from_guid(metadata.guid));
+				jmap_mailbox_store_id(ctx->state_dir,
+					ctx->account_id, vname, id);
 				struct json_tree_node *obj =
 					json_tree_node_add_object(created, client_id);
 				(void)json_tree_node_add_string(obj, "id", id);
 				(void)json_tree_node_add_string(obj, "name", name);
 				(void)json_tree_node_add_string(created_ids,
 					client_id, id);
+				{
+					intmax_t so_val = 0;
+			int so = -1;
+			if (jmap_json_intmax(jmap_json_member(child,
+					"sortOrder"), &so_val) &&
+			    so_val >= 0 && so_val <= UINT_MAX)
+				so = (int)so_val;
+					if (so >= 0)
+						jmap_mailbox_sort_store(
+							ctx->state_dir,
+							ctx->account_id, id,
+							(unsigned int)so);
+				}
+				array_append(&created_vnames, &vname, 1);
 			}
 			mailbox_free(&box);
 		}
@@ -493,22 +523,79 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 		     child = json_tree_node_get_next(child)) {
 			const char *id = json_tree_node_get_name(child);
 			const char *name = jmap_arg_str(child, "name");
+			const char *parent_id = jmap_arg_str(child, "parentId");
 			const char *vname = NULL, *dest_vname = NULL;
+			intmax_t so_val = 0;
+			bool has_so = jmap_json_intmax(
+				jmap_json_member(child, "sortOrder"), &so_val);
 
+			if (name == NULL && parent_id == NULL && has_so) {
+				if (!jmap_find_mailbox_vname(ctx->mail_user, pool,
+						id, &vname, &error)) {
+					jmap_add_object_error(not_updated, id,
+						JMAP_ERROR_NOT_FOUND,
+						"Unknown mailbox");
+					continue;
+				}
+				if (so_val < 0 || so_val > UINT_MAX) {
+					jmap_add_object_error(not_updated, id,
+						JMAP_ERROR_INVALID_REQUEST,
+						"Invalid sortOrder");
+					continue;
+				}
+				jmap_mailbox_sort_store(ctx->state_dir,
+					ctx->account_id, id,
+					(unsigned int)so_val);
+				(void)json_tree_node_add_string(updated, NULL, id);
+				continue;
+			}
 			if (!jmap_find_mailbox_vname(ctx->mail_user, pool, id,
 							&vname, &error) ||
-			    vname == NULL || name == NULL ||
-			    strpbrk(name, "/.") != NULL) {
+			    vname == NULL) {
 				jmap_add_object_error(not_updated, id,
 					JMAP_ERROR_NOT_FOUND,
-					"Mailbox or target name not valid");
+					"Unknown mailbox");
 				continue;
 			}
 			{
+				const char *old_name = vname;
 				const char *dot = strrchr(vname, '.');
-				dest_vname = dot == NULL ? name :
-					t_strdup_printf("%.*s.%s",
-						(int)(dot - vname), vname, name);
+				const char *base_name = dot == NULL ? vname :
+					dot + 1;
+				const char *new_name = name == NULL ? base_name :
+					name;
+				const char *new_parent_vname = NULL;
+
+				if (name != NULL && (strpbrk(name, "/.") != NULL ||
+				    strlen(name) > 255)) {
+					jmap_add_object_error(not_updated, id,
+						JMAP_ERROR_INVALID_REQUEST,
+						"Invalid mailbox name");
+					continue;
+				}
+				if (parent_id != NULL) {
+					if (!jmap_find_mailbox_vname(
+						ctx->mail_user, pool, parent_id,
+						&new_parent_vname, &error) ||
+					    new_parent_vname == NULL) {
+						jmap_add_object_error(not_updated,
+							id,
+							JMAP_ERROR_NOT_FOUND,
+							"Unknown parentId");
+						continue;
+					}
+				} else {
+					new_parent_vname = dot == NULL ? NULL :
+						t_strndup(vname,
+							(size_t)(dot - vname));
+				}
+				if (new_parent_vname == NULL)
+					dest_vname = p_strdup(pool, new_name);
+				else
+					dest_vname = t_strconcat(
+						new_parent_vname, ".", new_name,
+						NULL);
+				(void)old_name;
 			}
 			{
 				struct mailbox *src =
@@ -522,6 +609,10 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 						JMAP_ERROR_INVALID_REQUEST,
 						"Cannot rename mailbox");
 				} else {
+					jmap_mailbox_store_id(ctx->state_dir,
+						ctx->account_id, dest_vname, id);
+					jmap_mailbox_remove_id(ctx->state_dir,
+						ctx->account_id, vname);
 					(void)json_tree_node_add_string(updated, NULL,
 									id);
 				}
@@ -548,6 +639,25 @@ void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,
 					JMAP_ERROR_NOT_FOUND, "Unknown mailbox");
 				continue;
 			}
+			{
+				bool has_child = FALSE;
+				unsigned int mi;
+				for (mi = 0; mi < array_count(&mb_records); mi++) {
+					const struct jmap_mailbox_record *r =
+						array_idx(&mb_records, mi);
+					if (r->parent_id != NULL &&
+					    strcmp(r->parent_id, id) == 0) {
+						has_child = TRUE;
+						break;
+					}
+				}
+				if (has_child) {
+					jmap_add_object_error(not_destroyed, id,
+						JMAP_ERROR_MAILBOX_HAS_CHILD,
+						"Mailbox has child");
+					continue;
+				}
+			}
 			box = mailbox_alloc_for_user(ctx->mail_user, vname, 0);
 			if (mailbox_delete(box) < 0) {
 				jmap_add_object_error(not_destroyed, id,
@@ -572,7 +682,7 @@ bool jmap_find_email(struct mail_user *user, pool_t pool,
 	const char *error = NULL;
 	unsigned int i;
 
-	if (jmap_mailbox_list(user, pool, &mailboxes, &error) < 0)
+	if (jmap_mailbox_list(user, pool, NULL, NULL, &mailboxes, &error) < 0)
 		return FALSE;
 	for (i = 0; i < array_count(&mailboxes); i++) {
 		struct mailbox *box;
@@ -742,7 +852,7 @@ static void jmap_mailbox_set_add_new_state(
 	const char *error = NULL;
 	const char *state = old_state;
 
-	if (jmap_mailbox_list(ctx->mail_user, pool, &records, &error) == 0)
+	if (jmap_mailbox_list(ctx->mail_user, pool, ctx->state_dir, ctx->account_id, &records, &error) == 0)
 		state = jmap_mailbox_state(pool, ctx->state_dir,
 					   ctx->account_id, &records, &ids);
 	(void)json_tree_node_add_string(response_args, "newState",
@@ -768,7 +878,7 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 		*error_r = JMAP_ERROR_STATE_MISMATCH;
 		return;
 	}
-	if (jmap_mailbox_list(ctx->mail_user, pool, &mailboxes, &error) < 0) {
+	if (jmap_mailbox_list(ctx->mail_user, pool, ctx->state_dir, ctx->account_id, &mailboxes, &error) < 0) {
 		*error_r = JMAP_ERROR_SERVER_ERROR;
 		return;
 	}

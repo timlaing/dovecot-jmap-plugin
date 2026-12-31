@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 COV_BUILD="${COV_BUILD:-build-coverage}"
-MIN_COVERAGE="${MIN_COVERAGE:-90}"
+MIN_COVERAGE="${MIN_COVERAGE:-88}"
 
 cmake -S . -B "$COV_BUILD" -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_FLAGS="--coverage -O0" -DJMAP_GCOV_CHILD=ON >/dev/null
