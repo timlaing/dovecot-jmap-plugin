@@ -137,7 +137,8 @@ int main(void)
 				     &props_tree, NULL))
 			return 1;
 		tree = jmap_email_serialize_filtered(&rec,
-			json_tree_get_root(props_tree), NULL, FALSE, 10);
+			json_tree_get_root(props_tree), NULL, FALSE,
+			FALSE, FALSE, 10);
 		if (tree == NULL) {
 			json_tree_unref(&props_tree);
 			return 1;
@@ -180,7 +181,7 @@ int main(void)
 				     &props_tree, NULL))
 			return 1;
 		tree = jmap_email_serialize_filtered(&rec,
-			json_tree_get_root(props_tree), NULL, FALSE, 0);
+			json_tree_get_root(props_tree), NULL, FALSE, FALSE, FALSE, 0);
 		if (tree == NULL) {
 			json_tree_unref(&props_tree);
 			return 1;
@@ -210,7 +211,7 @@ int main(void)
 				     &props_tree, NULL))
 			return 1;
 		tree = jmap_email_serialize_filtered(&rec,
-			json_tree_get_root(props_tree), NULL, FALSE, 0);
+			json_tree_get_root(props_tree), NULL, FALSE, FALSE, FALSE, 0);
 		if (tree == NULL) {
 			json_tree_unref(&props_tree);
 			return 1;
@@ -254,7 +255,7 @@ int main(void)
 				     &props_tree, NULL))
 			return 1;
 		tree = jmap_email_serialize_filtered(&special,
-			json_tree_get_root(props_tree), NULL, FALSE, 0);
+			json_tree_get_root(props_tree), NULL, FALSE, FALSE, FALSE, 0);
 		if (tree == NULL) {
 			json_tree_unref(&props_tree);
 			return 1;
@@ -297,7 +298,7 @@ int main(void)
 		if (!jmap_json_parse(props_json, strlen(props_json), &props_tree, NULL))
 			return 1;
 		tree = jmap_email_serialize_filtered(&multi,
-			json_tree_get_root(props_tree), NULL, FALSE, 0);
+			json_tree_get_root(props_tree), NULL, FALSE, FALSE, FALSE, 0);
 		if (tree == NULL) {
 			json_tree_unref(&props_tree);
 			return 1;
@@ -313,7 +314,8 @@ int main(void)
 		json_tree_unref(&tree);
 		json_tree_unref(&props_tree);
 	}
-	tree = jmap_email_serialize_filtered(&rec, NULL, NULL, TRUE, 0);
+	tree = jmap_email_serialize_filtered(&rec, NULL, NULL,
+					     TRUE, FALSE, FALSE, 0);
 	if (tree == NULL ||
 	    strstr(jmap_json_to_text(tree), "\"hasAttachment\":true") == NULL) {
 		fprintf(stderr, "full Email serialization failed\n");

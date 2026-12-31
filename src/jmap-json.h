@@ -27,6 +27,7 @@ struct json_tree_node *jmap_json_member(const struct json_tree_node *obj,
 struct json_tree_node *jmap_json_index(const struct json_tree_node *arr,
 				       unsigned int index);
 const char *jmap_json_str(const struct json_tree_node *node);
+bool jmap_json_intmax(const struct json_tree_node *node, intmax_t *val_r);
 
 bool jmap_json_copy_node(struct json_tree_node *parent, const char *name,
 			 const struct json_tree_node *src);

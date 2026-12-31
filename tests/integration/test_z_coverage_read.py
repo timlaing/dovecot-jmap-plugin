@@ -462,7 +462,7 @@ def test_z_email_changes_and_query_changes_branches(env):
         ALL_CAPS,
         [
             ["Email/changes", {"sinceState": state, "maxChanges": 2}, "ec1"],
-            ["Email/queryChanges", {"sinceQueryState": state, "maxChanges": 2}, "eqc1"],
+            ["Email/queryChanges", {"sinceQueryState": state}, "eqc1"],
         ],
     )
     assert status == 200
@@ -1101,3 +1101,105 @@ def test_z_email_query_sort_collapse_and_query_changes(env):
     assert qc["oldQueryState"] == qstate
     assert qc["added"] == []
     assert qc["removed"] == []
+
+    korean_b64 = "xde9usauIMDMuN7Az8DUtM+02Q=="
+    raw_mime = (
+        "From: Sender <s@example.invalid>\r\n"
+        "To: t@example.invalid\r\n"
+        "Subject: MIME Coverage\r\n"
+        "Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        "Message-ID: <mime-cov-1@example.invalid>\r\n"
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/mixed; boundary="cov-bound"\r\n'
+        "Content-Language: en\r\n"
+        "Content-Location: https://example.invalid/cov\r\n"
+        "\r\n"
+        "--cov-bound\r\n"
+        'Content-Type: text/plain; charset="UTF-8"; name="note.txt"\r\n'
+        "Content-Transfer-Encoding: quoted-printable\r\n"
+        'Content-Disposition: inline; filename="note.txt"\r\n'
+        "Content-ID: <inline-1@example.invalid>\r\n"
+        "Content-Language: fr\r\n"
+        "Content-Location: https://example.invalid/note\r\n"
+        "\r\n"
+        "Caf=C3=A9 =3D test=\r\n soft break\r\n"
+        "--cov-bound\r\n"
+        "Content-Type: text/plain; charset=EUC-KR\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        'Content-Disposition: attachment; filename="korean.txt"\r\n'
+        "\r\n" + korean_b64 + "\r\n"
+        "--cov-bound--\r\n"
+    )
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/import",
+                {"emails": {"mime": {"mailboxIds": {inbox: True}, "raw": raw_mime}}},
+                "mi",
+            ]
+        ],
+    )
+    assert status == 200
+    mime_id = body["methodResponses"][0][1]["created"]["mime"]["id"]
+    full_props = [
+        "partId",
+        "blobId",
+        "type",
+        "name",
+        "disposition",
+        "cid",
+        "language",
+        "location",
+        "charset",
+        "size",
+        "isEncodingProblem",
+        "isTruncated",
+        "subParts",
+    ]
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/get",
+                {
+                    "ids": [mime_id],
+                    "properties": [
+                        "bodyStructure",
+                        "textBody",
+                        "htmlBody",
+                        "attachments",
+                        "bodyValues",
+                    ],
+                    "bodyProperties": full_props,
+                    "fetchAllBodyValues": True,
+                    "maxBodyValueBytes": 5,
+                },
+                "full",
+            ],
+            [
+                "Email/get",
+                {
+                    "ids": [mime_id],
+                    "properties": ["bodyStructure"],
+                    "bodyProperties": ["partId", "type"],
+                },
+                "filtered",
+            ],
+        ],
+    )
+    assert status == 200
+    full, filtered = body["methodResponses"]
+    email = full[1]["list"][0]
+    assert email["bodyStructure"]["type"] == "multipart/mixed"
+    assert len(email["bodyStructure"]["subParts"]) == 2
+    assert email["textBody"][0]["cid"] == "inline-1@example.invalid"
+    assert email["textBody"][0]["language"] == "fr"
+    assert email["textBody"][0]["location"] == "https://example.invalid/note"
+    assert email["attachments"][0]["name"] == "korean.txt"
+    assert email["attachments"][0]["blobId"].startswith("bl_")
+    assert email["bodyValues"]["1"]["isTruncated"] is True
+    assert "Caf" in email["bodyValues"]["1"]["value"]
+    assert email["bodyValues"]["2"]["isEncodingProblem"] is False
+    assert "partId" not in filtered[1]["list"][0]["bodyStructure"]
+    assert "subParts" not in filtered[1]["list"][0]["bodyStructure"]

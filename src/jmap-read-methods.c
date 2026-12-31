@@ -44,17 +44,7 @@ static const char *jmap_arg_str(const struct json_tree_node *args,
 
 static bool jmap_arg_number(const struct json_tree_node *node, intmax_t *val_r)
 {
-	const char *str;
-
-	if (node == NULL || !json_tree_node_is_number(node))
-		return FALSE;
-	if (json_tree_node_get_intmax(node, val_r) == 0)
-		return TRUE;
-	str = json_node_as_str(json_tree_node_get(node));
-	if (str == NULL || str[0] == '\0')
-		return FALSE;
-	return strtoimax(str, NULL, 10) != 0 || strcmp(str, "0") == 0 ?
-		(*val_r = strtoimax(str, NULL, 10), TRUE) : FALSE;
+	return jmap_json_intmax(node, val_r);
 }
 
 static unsigned int jmap_arg_uint(const struct json_tree_node *args,

@@ -13,6 +13,7 @@
 
 #include "array.h"
 #include "json-tree.h"
+#include "jmap-mime.h"
 
 struct mail_user;
 struct jmap_dispatch_ctx;
@@ -38,6 +39,7 @@ struct jmap_email_record {
 	time_t received_at;
 	time_t sent_at;
 	uoff_t size;
+	struct jmap_mime_part *mime_root;
 	bool has_attachment;
 	bool body_truncated;
 	unsigned int part_count;
@@ -58,6 +60,8 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 			      const struct json_tree_node *properties,
 			      const struct json_tree_node *body_properties,
 			      bool fetch_all_body_values,
+			      bool fetch_text_body_values,
+			      bool fetch_html_body_values,
 			      unsigned int max_body_value_bytes);
 
 int jmap_email_list(struct mail_user *user, pool_t pool,

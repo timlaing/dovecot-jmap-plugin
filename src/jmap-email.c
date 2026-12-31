@@ -74,36 +74,6 @@ static void jmap_append_bounded_header(ARRAY_TYPE(const_string) *names,
 	array_append(values, &value, 1);
 }
 
-/* Detect a Content-Disposition: attachment MIME header line in raw message
-   bytes, without misclassifying multipart/alternative bodies or prose. */
-static bool jmap_has_attachment_disposition(const char *data, size_t size)
-{
-	static const char *key = "content-disposition";
-	size_t i;
-
-	if (data == NULL)
-		return FALSE;
-	for (i = 0; i + strlen(key) + 12 < size; i++) {
-		const char *p;
-
-		if (strncasecmp(data + i, key, strlen(key)) != 0)
-			continue;
-		p = data + i + strlen(key);
-		while (p < data + size && (*p == ' ' || *p == '\t'))
-			p++;
-		if (p >= data + size || *p != ':')
-			continue;
-		p++;
-		while (p < data + size && (*p == ' ' || *p == '\t'))
-			p++;
-		if ((size_t)(p - data) + 10 >= size)
-			continue;
-		if (strncasecmp(p, "attachment", 10) == 0)
-			return TRUE;
-	}
-	return FALSE;
-}
-
 static const char *jmap_iso_utc(time_t t)
 {
 	struct tm tm;
@@ -167,38 +137,40 @@ static void jmap_serialize_message_ids(struct json_tree_node *root,
 	}
 }
 
-static void jmap_serialize_body_structure(struct json_tree_node *root,
-					  const struct jmap_email_record *rec)
+static const struct jmap_mime_part *
+jmap_mime_for_record(const struct jmap_email_record *rec,
+		     struct jmap_mime_part *fallback)
 {
-	struct json_tree_node *bs, *body;
-
-	bs = json_tree_node_add_object(root, "bodyStructure");
-	body = json_tree_node_add_object(bs, "body");
-	(void)json_tree_node_add_string(body, "type", "text/plain");
-	(void)json_tree_node_add_string(body, "partId",
-		t_strdup_printf("%s_1", rec->blob_id));
-	(void)json_tree_node_add_number_int(body, "size", rec->size);
-	(void)json_tree_node_add_boolean(body, "isEncodingProblem", FALSE);
-	(void)json_tree_node_add_boolean(body, "isTruncated",
-					 rec->body_truncated);
+	if (rec->mime_root != NULL)
+		return rec->mime_root;
+	memset(fallback, 0, sizeof(*fallback));
+	fallback->part_id = t_strdup_printf("%s_1", rec->blob_id);
+	fallback->type = "text/plain";
+	fallback->blob_id = rec->blob_id;
+	fallback->value = rec->body_value == NULL ? "" : rec->body_value;
+	fallback->size = strlen(fallback->value);
+	fallback->is_text = TRUE;
+	fallback->is_truncated = rec->body_truncated;
+	return fallback;
 }
 
-static void jmap_serialize_body_part(struct json_tree_node *arr,
-				     const struct jmap_email_record *rec)
+static void jmap_serialize_body_list(struct json_tree_node *arr,
+	const struct jmap_mime_part *mime,
+	enum jmap_mime_collect_kind kind,
+	const struct json_tree_node *body_properties)
 {
-	struct json_tree_node *part = json_tree_node_add_object(arr, NULL);
+	ARRAY_TYPE(const_string) part_ids;
+	const char *const *ids;
+	unsigned int count, i;
 
-	(void)json_tree_node_add_string(part, "partId",
-		t_strdup_printf("%s_1", rec->blob_id));
-	(void)json_tree_node_add_string(part, "blobId", rec->blob_id);
-	(void)json_tree_node_add_string(part, "type", "text/plain");
-	(void)json_tree_node_add_number_int(part, "size",
-		strlen(rec->body_value == NULL ? "" : rec->body_value));
-	(void)json_tree_node_add_null(part, "name");
-	(void)json_tree_node_add_null(part, "disposition");
-	(void)json_tree_node_add_null(part, "cid");
-	(void)json_tree_node_add_null(part, "language");
-	(void)json_tree_node_add_null(part, "location");
+	t_array_init(&part_ids, 8);
+	jmap_mime_collect(mime, kind, &part_ids);
+	ids = array_get(&part_ids, &count);
+	for (i = 0; i < count; i++) {
+		const struct jmap_mime_part *p = jmap_mime_find(mime, ids[i]);
+		if (p != NULL)
+			jmap_mime_serialize_part(arr, NULL, p, body_properties);
+	}
 }
 
 static void jmap_serialize_headers(struct json_tree_node *root,
@@ -419,7 +391,8 @@ static void jmap_serialize_custom_header(struct json_tree_node *root,
 
 struct json_tree *jmap_email_serialize(const struct jmap_email_record *rec)
 {
-	return jmap_email_serialize_filtered(rec, NULL, NULL, FALSE, 0);
+	return jmap_email_serialize_filtered(rec, NULL, NULL,
+					     FALSE, FALSE, FALSE, 0);
 }
 
 struct json_tree *
@@ -427,13 +400,16 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 			      const struct json_tree_node *properties,
 			      const struct json_tree_node *body_properties,
 			      bool fetch_all_body_values,
+			      bool fetch_text_body_values,
+			      bool fetch_html_body_values,
 			      unsigned int max_body_value_bytes)
 {
 	struct json_tree_node *root, *mailbox_ids, *keywords, *body_values;
 	struct json_tree_node *child;
 	struct json_tree *tree;
+	struct jmap_mime_part fallback;
+	const struct jmap_mime_part *mime;
 	unsigned int i, count;
-	const char *part_id = t_strdup_printf("%s_1", rec->blob_id);
 
 	if (!json_tree_create_object(&root))
 		return NULL;
@@ -504,36 +480,74 @@ jmap_email_serialize_filtered(const struct jmap_email_record *rec,
 						 rec->has_attachment);
 	if (jmap_want_property(properties, "headers"))
 		jmap_serialize_headers(root, rec);
+	mime = jmap_mime_for_record(rec, &fallback);
 	if (jmap_want_property(properties, "bodyStructure"))
-		jmap_serialize_body_structure(root, rec);
+		jmap_mime_serialize_part(root, "bodyStructure", mime,
+					 body_properties);
 	if (jmap_want_property(properties, "textBody")) {
 		struct json_tree_node *arr =
 			json_tree_node_add_array(root, "textBody");
-		jmap_serialize_body_part(arr, rec);
+		jmap_serialize_body_list(arr, mime, JMAP_MIME_TEXT,
+					 body_properties);
 	}
-	if (jmap_want_property(properties, "htmlBody"))
-		(void)json_tree_node_add_array(root, "htmlBody");
-	if (jmap_want_property(properties, "attachments"))
-		(void)json_tree_node_add_array(root, "attachments");
+	if (jmap_want_property(properties, "htmlBody")) {
+		struct json_tree_node *arr =
+			json_tree_node_add_array(root, "htmlBody");
+		jmap_serialize_body_list(arr, mime, JMAP_MIME_HTML,
+					 body_properties);
+	}
+	if (jmap_want_property(properties, "attachments")) {
+		struct json_tree_node *arr =
+			json_tree_node_add_array(root, "attachments");
+		jmap_serialize_body_list(arr, mime, JMAP_MIME_ATTACHMENTS,
+					 body_properties);
+	}
 	if (jmap_want_property(properties, "bodyValues") ||
-	    fetch_all_body_values) {
-		const char *body = rec->body_value == NULL ? "" : rec->body_value;
-		size_t len = strlen(body);
-		bool truncated = rec->body_truncated;
+	    fetch_all_body_values || fetch_text_body_values ||
+	    fetch_html_body_values) {
+		ARRAY_TYPE(const_string) part_ids;
+		const char *const *ids;
+		unsigned int pcount;
 
-		if (max_body_value_bytes > 0 && len > max_body_value_bytes) {
-			len = max_body_value_bytes;
-			truncated = TRUE;
-		}
 		body_values = json_tree_node_add_object(root, "bodyValues");
-		{
-			struct json_tree_node *part =
-				json_tree_node_add_object(body_values, part_id);
-			(void)json_tree_node_add_string(part, "value",
-				t_strndup(body, len));
-			(void)json_tree_node_add_boolean(part, "isTruncated",
+		t_array_init(&part_ids, 8);
+		jmap_mime_collect(mime, JMAP_MIME_ALL_TEXT, &part_ids);
+		ids = array_get(&part_ids, &pcount);
+		for (i = 0; i < pcount; i++) {
+			const struct jmap_mime_part *p =
+				jmap_mime_find(mime, ids[i]);
+			bool is_html = p != NULL && p->is_text &&
+				strncasecmp(p->type, "text/html", 9) == 0;
+			bool is_plain = p != NULL && p->is_text &&
+				strncasecmp(p->type, "text/plain", 10) == 0;
+			const char *value;
+			size_t len;
+			bool truncated;
+			struct json_tree_node *obj;
+
+			if (p == NULL || p->part_id == NULL ||
+			    !(fetch_all_body_values ||
+			      (fetch_text_body_values && is_plain) ||
+			      (fetch_html_body_values && is_html) ||
+			      jmap_want_property(properties, "bodyValues")))
+				continue;
+			value = p->value == NULL ? "" : p->value;
+			len = strlen(value);
+			truncated = p->is_truncated;
+			if (max_body_value_bytes > 0 &&
+			    len > max_body_value_bytes) {
+				len = max_body_value_bytes;
+				truncated = TRUE;
+			}
+			obj = json_tree_node_add_object(body_values, p->part_id);
+			(void)json_tree_node_add_string(obj, "value",
+				t_strndup(value, len));
+			(void)json_tree_node_add_boolean(obj, "isTruncated",
 							 truncated);
-			(void)json_tree_node_add_boolean(part, "isUTF8", TRUE);
+			(void)json_tree_node_add_boolean(obj,
+				"isEncodingProblem", p->is_encoding_problem);
+			(void)json_tree_node_add_boolean(obj, "isUTF8",
+							 !p->is_encoding_problem);
 		}
 	}
 	if (properties != NULL && json_tree_node_is_array(properties)) {
@@ -829,35 +843,40 @@ int jmap_email_list(struct mail_user *user, pool_t pool,
 					array_append(&rec->keywords, &kw, 1);
 				}
 			}
-			rec->has_attachment = FALSE;
-			if (rec->body_value == NULL) {
-				struct istream *input;
-				struct message_size hdr_size;
-				const unsigned char *data;
-				size_t size = 0, total = 0;
+			if (rec->mime_root == NULL) {
+				const char *mime_error = NULL;
+				ARRAY_TYPE(const_string) atts, texts;
 
-				if (mail_get_stream(mail, &hdr_size, NULL,
-						    &input) == 0) {
-					i_stream_skip(input,
-						hdr_size.physical_size);
-					(void)i_stream_read(input);
-					data = i_stream_get_data(input, &size);
-					if (jmap_has_attachment_disposition(
-						(const char *)data, size))
-						rec->has_attachment = TRUE;
-					if (size > JMAP_EMAIL_MAX_BODY_VALUE) {
-						size = JMAP_EMAIL_MAX_BODY_VALUE;
-						rec->body_truncated = TRUE;
+				t_array_init(&atts, 4);
+				t_array_init(&texts, 4);
+							if (jmap_mime_parse(mail, pool, rec->blob_id,
+					JMAP_EMAIL_MAX_BODY_VALUE,
+					&rec->mime_root, &mime_error) == 0) {
+									jmap_mime_collect(rec->mime_root,
+						JMAP_MIME_ATTACHMENTS, &atts);
+					jmap_mime_collect(rec->mime_root,
+						JMAP_MIME_ALL_TEXT, &texts);
+					rec->has_attachment =
+						array_count(&atts) > 0;
+					if (array_count(&texts) > 0) {
+						const char *pid = *array_idx(
+							&texts, 0);
+						const struct jmap_mime_part *p =
+							jmap_mime_find(
+								rec->mime_root,
+								pid);
+						if (p != NULL && p->value != NULL) {
+							rec->body_value =
+								p_strdup(pool,
+									 p->value);
+							rec->body_truncated =
+								p->is_truncated;
+						}
 					}
-					rec->body_value = p_strndup(pool,
-						data == NULL ? "" : (const char *)data,
-						size);
-					if (i_stream_get_size(input, TRUE, &total) == 0 &&
-					    total > size)
-						rec->body_truncated = TRUE;
 				}
+				(void)mime_error;
 			}
-		}
+				}
 		if (mailbox_search_deinit(&sctx) < 0 ||
 		    mailbox_transaction_commit(&t) < 0) {
 			mail_search_args_deinit(sargs);
@@ -952,6 +971,10 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 		jmap_json_member(args, "bodyProperties");
 	const struct json_tree_node *fetch_all_node =
 		jmap_json_member(args, "fetchAllBodyValues");
+	const struct json_tree_node *fetch_text_node =
+		jmap_json_member(args, "fetchTextBodyValues");
+	const struct json_tree_node *fetch_html_node =
+		jmap_json_member(args, "fetchHTMLBodyValues");
 	const struct json_tree_node *max_bytes_node =
 		jmap_json_member(args, "maxBodyValueBytes");
 	const struct jmap_email_record *rec;
@@ -960,6 +983,10 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 	bool ids_all = ids_node == NULL || json_tree_node_is_null(ids_node);
 	bool fetch_all = fetch_all_node != NULL &&
 		json_tree_node_get_type(fetch_all_node) == JSON_TYPE_TRUE;
+	bool fetch_text = fetch_text_node != NULL &&
+		json_tree_node_get_type(fetch_text_node) == JSON_TYPE_TRUE;
+	bool fetch_html = fetch_html_node != NULL &&
+		json_tree_node_get_type(fetch_html_node) == JSON_TYPE_TRUE;
 	unsigned int max_bytes = 0, i, j;
 
 	if (properties != NULL && !json_tree_node_is_null(properties)) {
@@ -981,10 +1008,10 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 			}
 		}
 	}
-	if (max_bytes_node != NULL && json_tree_node_is_number(max_bytes_node)) {
+	{
 		intmax_t val;
-		if (json_tree_node_get_intmax(max_bytes_node, &val) >= 0 &&
-		    val > 0)
+		if (jmap_json_intmax(max_bytes_node, &val) && val > 0 &&
+		    val <= UINT_MAX)
 			max_bytes = (unsigned int)val;
 	}
 	if (ctx->mail_user == NULL) {
@@ -1029,7 +1056,8 @@ void jmap_email_get_handler(const struct jmap_dispatch_ctx *ctx,
 		if (!wanted)
 			continue;
 		email = jmap_email_serialize_filtered(rec, properties,
-			body_properties, fetch_all, max_bytes);
+			body_properties, fetch_all, fetch_text, fetch_html,
+			max_bytes);
 		if (email != NULL) {
 			(void)jmap_json_copy_node(list, NULL,
 				json_tree_get_root(email));
