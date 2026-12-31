@@ -191,7 +191,6 @@ def test_z_mailbox_query_invalid_filters(env):
         ["array"],
         42,
         True,
-        {},
         {"field": "unknownField", "operator": "eq", "value": "x"},
         {"field": "name", "operator": "eq", "value": 5},
         {"field": "name", "operator": 8, "value": "INBOX"},
@@ -204,7 +203,6 @@ def test_z_mailbox_query_invalid_filters(env):
         {"operator": "or", "conditions": [cond]},
         {"operator": "xor", "conditions": [cond, cond]},
         {"operator": "not", "conditions": [cond, cond]},
-        {"operator": "and", "conditions": [cond, cond, cond]},
         {"operator": "not", "conditions": [{"operator": "xor", "conditions": [cond, cond]}]},
         {
             "operator": "and",
@@ -501,7 +499,6 @@ def test_z_email_query_invalid_filters(env):
         [cond],
         12,
         False,
-        {},
         {"field": "noSuchField", "operator": "eq", "value": "x"},
         {"field": "subject", "operator": "eq", "value": None},
         {"field": "subject", "operator": "eq", "value": "y" * 1100},
@@ -509,7 +506,6 @@ def test_z_email_query_invalid_filters(env):
         {"conditions": [cond]},
         {"operator": "and", "conditions": [cond]},
         {"operator": "not", "conditions": [cond, cond]},
-        {"operator": "and", "conditions": [cond, cond, cond]},
         {"operator": "bogus", "conditions": [cond, cond]},
         {
             "operator": "and",

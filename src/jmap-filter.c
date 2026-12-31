@@ -83,36 +83,56 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 			ctx->error = "invalid FilterOperator";
 			return FALSE;
 		}
-		node = p_new(pool, struct jmap_filter_node, 1);
+		enum jmap_filter_kind kind;
 		if (strcasecmp(op, "and") == 0)
-			node->kind = JMAP_FILTER_AND;
+			kind = JMAP_FILTER_AND;
 		else if (strcasecmp(op, "or") == 0)
-			node->kind = JMAP_FILTER_OR;
+			kind = JMAP_FILTER_OR;
 		else if (strcasecmp(op, "not") == 0)
-			node->kind = JMAP_FILTER_NOT;
+			kind = JMAP_FILTER_NOT;
 		else {
 			ctx->error = "unknown filter operator";
 			return FALSE;
 		}
-		if (node->kind == JMAP_FILTER_NOT &&
+		if (kind == JMAP_FILTER_NOT &&
 		    json_tree_node_get_child_count(conds) != 1) {
 			ctx->error = "NOT operator requires one condition";
 			return FALSE;
 		}
-		for (child = json_tree_node_get_child(conds); child != NULL;
-		     child = json_tree_node_get_next(child)) {
+		if ((kind == JMAP_FILTER_AND || kind == JMAP_FILTER_OR) &&
+		    json_tree_node_get_child_count(conds) < 2) {
+			ctx->error = "invalid FilterOperator";
+			return FALSE;
+		}
+		if (kind == JMAP_FILTER_NOT) {
 			struct jmap_filter_node *sub = NULL;
-			if (!jmap_filter_parse(child, pool, &sub, ctx))
+			if (!jmap_filter_parse(json_tree_node_get_child(conds),
+					       pool, &sub, ctx))
 				return FALSE;
-			if (node->left == NULL) {
-				node->left = sub;
-			} else if (node->kind == JMAP_FILTER_NOT ||
-				   node->right != NULL) {
-				ctx->error = "too many filter conditions";
-				return FALSE;
-			} else {
-				node->right = sub;
+			node = p_new(pool, struct jmap_filter_node, 1);
+			node->kind = JMAP_FILTER_NOT;
+			node->left = sub;
+		} else {
+			struct jmap_filter_node *current = NULL;
+			for (child = json_tree_node_get_child(conds); child != NULL;
+			     child = json_tree_node_get_next(child)) {
+				struct jmap_filter_node *sub = NULL;
+				if (!jmap_filter_parse(child, pool, &sub, ctx))
+					return FALSE;
+				if (current == NULL)
+					current = sub;
+				else {
+					struct jmap_filter_node *parent =
+						p_new(pool, struct jmap_filter_node, 1);
+					parent->kind = kind;
+					parent->left = current;
+					parent->right = sub;
+					current = parent;
+				}
 			}
+			node = current == NULL ? p_new(pool, struct jmap_filter_node, 1) : current;
+			if (current == NULL)
+				node->kind = kind;
 		}
 		--ctx->depth;
 		*root_r = node;
@@ -130,6 +150,7 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 		struct jmap_filter_node *const *np;
 		struct jmap_filter_node *root;
 		unsigned int count, i;
+		bool recognized = json_tree_node_get_child_count(filter) == 0;
 
 		t_array_init(&nodes, 4);
 		for (child = json_tree_node_get_child(filter); child != NULL;
@@ -181,20 +202,47 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 					JMAP_FILTER_AND :
 					(strcmp(key, "or") == 0 ? JMAP_FILTER_OR :
 					 JMAP_FILTER_NOT);
-				for (item = json_tree_node_get_child(child);
-				     item != NULL;
-				     item = json_tree_node_get_next(item)) {
-					struct jmap_filter_node *sub = NULL;
-					if (!jmap_filter_parse(item, pool, &sub, ctx))
+				{
+					unsigned int n = json_tree_node_get_child_count(child);
+					if (cond->kind == JMAP_FILTER_NOT && n != 1) {
+						ctx->error = "NOT operator requires one condition";
 						return FALSE;
-					if (cond->left == NULL)
+					}
+					if (cond->kind != JMAP_FILTER_NOT && n < 2) {
+						ctx->error = "invalid FilterOperator";
+						return FALSE;
+					}
+					if (cond->kind == JMAP_FILTER_NOT) {
+						struct jmap_filter_node *sub = NULL;
+						if (!jmap_filter_parse(json_tree_node_get_child(child),
+								       pool, &sub, ctx))
+							return FALSE;
 						cond->left = sub;
-					else if (cond->kind == JMAP_FILTER_NOT ||
-						 cond->right != NULL) {
-						ctx->error = "too many filter conditions";
-						return FALSE;
-					} else
-						cond->right = sub;
+					} else {
+						struct jmap_filter_node *current = NULL;
+						for (item = json_tree_node_get_child(child);
+						     item != NULL;
+						     item = json_tree_node_get_next(item)) {
+							struct jmap_filter_node *sub = NULL;
+							if (!jmap_filter_parse(item, pool,
+									       &sub, ctx))
+								return FALSE;
+							if (current == NULL)
+								current = sub;
+							else {
+								struct jmap_filter_node *parent =
+									p_new(pool,
+										struct jmap_filter_node, 1);
+								parent->kind = cond->kind;
+								parent->left = current;
+								parent->right = sub;
+								current = parent;
+							}
+						}
+						cond->left = current->left;
+						cond->right = current->right;
+						cond->kind = current->kind;
+					}
 				}
 			} else if (json_tree_node_is_array(child)) {
 				struct json_tree_node *item;
@@ -269,6 +317,7 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 					strcmp(val, "true") == 0);
 			}
 			array_append(&nodes, &cond, 1);
+			recognized = TRUE;
 		}
 		if (jmap_json_member(filter, "field") != NULL) {
 			field = jmap_json_str(jmap_json_member(filter,
@@ -298,8 +347,16 @@ bool jmap_filter_parse(const struct json_tree_node *filter, pool_t pool,
 		}
 		np = array_get(&nodes, &count);
 		if (count == 0) {
-			ctx->error = "invalid FilterCondition";
-			return FALSE;
+			if (!recognized) {
+				ctx->error = "invalid FilterCondition";
+				return FALSE;
+			}
+			/* RFC 8621 section 4.4.1: an empty FilterCondition matches
+			   every email. */
+			--ctx->depth;
+			*root_r = p_new(pool, struct jmap_filter_node, 1);
+			(*root_r)->kind = JMAP_FILTER_MATCH_ALL;
+			return TRUE;
 		}
 		root = np[0];
 		for (i = 1; i < count; i++) {
@@ -671,6 +728,8 @@ static bool jmap_filter_eval(const struct jmap_filter_node *node,
 	case JMAP_FILTER_NOT:
 		return !jmap_filter_eval(node->left, email, mailbox, mailboxes,
 					 all_records);
+	case JMAP_FILTER_MATCH_ALL:
+		return TRUE;
 	}
 	return FALSE;
 }
@@ -724,9 +783,9 @@ void jmap_search_snippet_get_handler(const struct jmap_dispatch_ctx *ctx,
 	unsigned int i;
 
 	memset(&fctx, 0, sizeof(fctx));
-	if (!jmap_filter_parse(jmap_json_member(args, "filter"),
-			       pool_datastack_create(), &filter, &fctx) ||
-	    filter == NULL) {
+	if (jmap_json_member(args, "filter") == NULL ||
+	    !jmap_filter_parse(jmap_json_member(args, "filter"),
+			       pool_datastack_create(), &filter, &fctx)) {
 		jmap_set_method_error(response_args,
 			JMAP_ERROR_INVALID_REQUEST,
 			fctx.error == NULL ? "Missing SearchSnippet filter" :
