@@ -603,10 +603,7 @@ void jmap_identity_get_handler(const struct jmap_dispatch_ctx *ctx,
 			pool_datastack_create(), "id", &state_str, 1);
 		jmap_state_journal_put(ctx->state_dir, ctx->account_id,
 			identity_state, &id, 1);
-		fprintf(stderr, "ID_GET journal_put state=%s\n", identity_state);
-		fprintf(stderr, "ID_GET state=%s state_dir=%s\n",
-			identity_state,
-			ctx->state_dir == NULL ? "(null)" : ctx->state_dir);
+			
 		(void)json_tree_node_add_string(response_args, "state",
 			identity_state);
 	}
@@ -637,9 +634,7 @@ void jmap_identity_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	(void)json_tree_node_add_string(response_args, "oldState",
 		since == NULL ? identity_state : since);
 	(void)json_tree_node_add_string(response_args, "newState", identity_state);
-	fprintf(stderr, "ID_CHANGES since=%s identity_state=%s state_dir=%s\n",
-		since == NULL ? "(null)" : since, identity_state,
-		ctx->state_dir == NULL ? "(null)" : ctx->state_dir);
+	
 	if (since == NULL || strcmp(since, identity_state) == 0) {
 		(void)json_tree_node_add_boolean(response_args,
 			"hasMoreChanges", FALSE);

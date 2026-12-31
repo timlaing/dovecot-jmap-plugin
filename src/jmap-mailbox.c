@@ -314,7 +314,6 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 		      ARRAY_TYPE(jmap_mailbox_record) *records_r,
 		      const char **error_r)
 {
-	fprintf(stderr, "MB_LIST start\n");
 	ARRAY_TYPE(const_string) patterns;
 	ARRAY_TYPE(mailbox_info) infos;
 	static const char *pattern = "*";
@@ -331,7 +330,6 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 		array_front(&patterns), MAIL_NAMESPACE_TYPE_PRIVATE,
 		MAILBOX_LIST_ITER_NO_AUTO_BOXES | MAILBOX_LIST_ITER_RETURN_SUBSCRIBED |
 		MAILBOX_LIST_ITER_RETURN_SPECIALUSE);
-	fprintf(stderr, "MB_LIST init ok\n");
 	while ((info = mailbox_list_iter_next(iter)) != NULL) {
 		struct mailbox_info copy = *info;
 
@@ -366,13 +364,10 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 					   STATUS_HIGHESTMODSEQ, &status) < 0 ||
 		    mailbox_get_metadata(box, MAILBOX_METADATA_GUID,
 					 &metadata) < 0) {
-			fprintf(stderr, "MB_LIST fail %s\n", info->vname);
-			mailbox_free(&box);
+					mailbox_free(&box);
 			continue;
 		}
-		fprintf(stderr, "MB_LIST open ok %s parent_vname=%s\n",
-			info->vname, info->vname);
-		sep = mailbox_list_get_hierarchy_sep(info->ns->list);
+			sep = mailbox_list_get_hierarchy_sep(info->ns->list);
 		rec = array_append_space(&collected);
 		{
 			const char *stored = jmap_mailbox_load_id(state_dir,

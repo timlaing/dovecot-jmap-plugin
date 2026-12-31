@@ -288,11 +288,7 @@ void jmap_mailbox_query_handler(const struct jmap_dispatch_ctx *ctx,
 		if (!jmap_query_filter_valid(args, pool, &filter,
 					     response_args, call_id))
 			return;
-		fprintf(stderr, "MBQ filter parsed rfc_field=%s rfc_value=%s\n",
-			filter == NULL || filter->rfc_field == NULL ? "(null)" :
-			filter->rfc_field,
-			filter == NULL || filter->rfc_value == NULL ? "(null)" :
-			filter->rfc_value);
+		
 		if (filter != NULL) {
 			ARRAY_TYPE(const_string) filtered;
 			unsigned int i;
@@ -300,21 +296,16 @@ void jmap_mailbox_query_handler(const struct jmap_dispatch_ctx *ctx,
 			for (i = 0; i < count; i++) {
 				const struct jmap_mailbox_record *r =
 					array_idx(&records, i);
-				fprintf(stderr, "MBQ eval %s parent=%s\n",
-					r->id,
-					r->parent_id == NULL ? "(null)" :
-					r->parent_id);
+				
 				if (jmap_filter_eval_mailbox(filter, r)) {
 					const char *id = r->id;
-					fprintf(stderr, "MBQ match %s\n", id);
-					array_append(&filtered, &id, 1);
+									array_append(&filtered, &id, 1);
 				}
 			}
 			ids = filtered;
 		}
 	}
 	count = array_count(&ids);
-	fprintf(stderr, "MBQ before sort count=%u\n", count);
 	{
 		unsigned int i;
 		const char **idp = array_get_modifiable(&ids, &count);

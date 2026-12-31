@@ -767,10 +767,7 @@ bool jmap_filter_eval_email_all(const struct jmap_filter_node *node,
 bool jmap_filter_eval_mailbox(const struct jmap_filter_node *node,
 			      const struct jmap_mailbox_record *rec)
 {
-	fprintf(stderr, "FEM rfc_field=%s rfc_value=%s parent=%p\n",
-		node == NULL || node->rfc_field == NULL ? "(null)" : node->rfc_field,
-		node == NULL || node->rfc_value == NULL ? "(null)" : node->rfc_value,
-		(void *)(rec == NULL ? NULL : rec->parent_id));
+	
 	return jmap_filter_eval(node, NULL, rec, NULL, NULL);
 }
 
