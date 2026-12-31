@@ -431,7 +431,8 @@ def test_z_email_changes_and_query_changes_branches(env):
     assert eqc0[1]["canCalculateChanges"] is True
     assert eqcsame[1]["oldQueryState"] == state
     assert "cannotCalculateChanges" in eqcbad[1]["type"]
-    assert "cannotCalculateChanges" in eqcf[1]["type"]
+    assert eqcf[1]["canCalculateChanges"] is True
+    assert isinstance(eqcf[1]["total"], int)
     assert "invalidRequest" in eqcfbad[1]["type"]
 
     status, body = env.post(
@@ -461,7 +462,7 @@ def test_z_email_changes_and_query_changes_branches(env):
         ALL_CAPS,
         [
             ["Email/changes", {"sinceState": state, "maxChanges": 2}, "ec1"],
-            ["Email/queryChanges", {"sinceQueryState": state, "maxChanges": 2}, "eqc1"],
+            ["Email/queryChanges", {"sinceQueryState": state}, "eqc1"],
         ],
     )
     assert status == 200
@@ -988,3 +989,302 @@ def test_z_read_methods_wrong_argument_types(env):
     assert "cannotCalculateChanges" in types["mbqc2"]
     for call_id in ("mbc1", "mbc2", "mbq1", "mbqc1", "emc1", "emq1", "thg1", "emg1"):
         assert "serverError" not in types[call_id], (call_id, types[call_id])
+
+
+def test_z_email_query_sort_collapse_and_query_changes(env):
+    inbox = _inbox_id(env)
+    raw1 = (
+        "From: a@example.invalid\r\nTo: t@example.invalid\r\n"
+        "Subject: Sort Alpha\r\nDate: Mon, 28 Dec 2026 10:00:00 +0000\r\n"
+        "Message-ID: <sort-1@example.invalid>\r\n\r\nshort body\r\n"
+    )
+    raw2 = (
+        "From: b@example.invalid\r\nTo: t@example.invalid\r\n"
+        "Subject: Sort Beta\r\nDate: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        "Message-ID: <sort-2@example.invalid>\r\n"
+        "In-Reply-To: <sort-1@example.invalid>\r\n\r\na longer body\r\n"
+    )
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/import",
+                {
+                    "emails": {
+                        "i1": {"mailboxIds": {inbox: True}, "raw": raw1},
+                        "i2": {"mailboxIds": {inbox: True}, "raw": raw2},
+                    }
+                },
+                "imp",
+            ],
+            ["Mailbox/query", {"sort": [{"property": "name", "isAscending": True}]}, "msort"],
+            [
+                "Mailbox/query",
+                {"sort": [{"property": "sortOrder", "isAscending": True}]},
+                "mstorder",
+            ],
+        ],
+    )
+    assert status == 200
+    imp, msort, mstorder = body["methodResponses"]
+    assert "created" in imp[1]
+    assert isinstance(msort[1]["total"], int)
+    assert isinstance(mstorder[1]["total"], int)
+
+    props = [
+        "receivedAt",
+        "sentAt",
+        "size",
+        "subject",
+        "from",
+        "to",
+        "id",
+        "hasAttachment",
+        "hasKeyword",
+    ]
+    calls = []
+    for i, prop in enumerate(props):
+        crit = {"property": prop, "isAscending": i % 2 == 0}
+        if prop == "hasKeyword":
+            crit["keyword"] = "$flagged"
+        calls.append(["Email/query", {"sort": [crit]}, "s" + str(i)])
+    calls.extend(
+        [
+            [
+                "Email/query",
+                {
+                    "sort": [{"property": "subject", "isAscending": False}],
+                    "collapseThreads": True,
+                    "calculateTotal": True,
+                },
+                "collapsed",
+            ],
+            [
+                "Email/query",
+                {
+                    "sort": [{"property": "subject", "isAscending": False}],
+                    "collapseThreads": False,
+                    "calculateTotal": True,
+                },
+                "expanded",
+            ],
+        ]
+    )
+    status, body = env.post(ALL_CAPS, calls)
+    assert status == 200
+    responses = {r[2]: r[1] for r in body["methodResponses"]}
+    for i in range(len(props)):
+        assert isinstance(responses["s" + str(i)]["total"], int)
+    assert responses["collapsed"]["total"] < responses["expanded"]["total"]
+    collapsed_ids = responses["collapsed"]["ids"]
+    status, body = env.post(
+        ALL_CAPS,
+        [["Email/get", {"ids": collapsed_ids, "properties": ["threadId"]}, "g"]],
+    )
+    assert status == 200
+    threads = [e["threadId"] for e in body["methodResponses"][0][1]["list"]]
+    assert len(threads) == len(set(threads))
+
+    qargs = {
+        "filter": {"field": "subject", "operator": "contains", "value": "Sort"},
+        "sort": [{"property": "sentAt", "isAscending": True}],
+        "collapseThreads": True,
+    }
+    status, body = env.post(ALL_CAPS, [["Email/query", qargs, "q"]])
+    assert status == 200
+    assert body["methodResponses"][0][1]["canCalculateChanges"] is True
+    qstate = body["methodResponses"][0][1]["queryState"]
+    changes_args = dict(qargs, sinceQueryState=qstate)
+    status, body = env.post(ALL_CAPS, [["Email/queryChanges", changes_args, "qc"]])
+    assert status == 200
+    qc = body["methodResponses"][0][1]
+    assert qc["oldQueryState"] == qstate
+    assert qc["added"] == []
+    assert qc["removed"] == []
+
+    korean_b64 = "xde9usauIMDMuN7Az8DUtM+02Q=="
+    raw_mime = (
+        "From: Sender <s@example.invalid>\r\n"
+        "To: t@example.invalid\r\n"
+        "Subject: MIME Coverage\r\n"
+        "Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n"
+        "Message-ID: <mime-cov-1@example.invalid>\r\n"
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/mixed; boundary="cov-bound"\r\n'
+        "Content-Language: en\r\n"
+        "Content-Location: https://example.invalid/cov\r\n"
+        "\r\n"
+        "--cov-bound\r\n"
+        'Content-Type: text/plain; charset="UTF-8"; name="note.txt"\r\n'
+        "Content-Transfer-Encoding: quoted-printable\r\n"
+        'Content-Disposition: inline; filename="note.txt"\r\n'
+        "Content-ID: <inline-1@example.invalid>\r\n"
+        "Content-Language: fr\r\n"
+        "Content-Location: https://example.invalid/note\r\n"
+        "\r\n"
+        "Caf=C3=A9 =3D test=\r\n soft break\r\n"
+        "--cov-bound\r\n"
+        "Content-Type: text/plain; charset=EUC-KR\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        'Content-Disposition: attachment; filename="korean.txt"\r\n'
+        "\r\n" + korean_b64 + "\r\n"
+        "--cov-bound--\r\n"
+    )
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/import",
+                {"emails": {"mime": {"mailboxIds": {inbox: True}, "raw": raw_mime}}},
+                "mi",
+            ]
+        ],
+    )
+    assert status == 200
+    mime_id = body["methodResponses"][0][1]["created"]["mime"]["id"]
+    full_props = [
+        "partId",
+        "blobId",
+        "type",
+        "name",
+        "disposition",
+        "cid",
+        "language",
+        "location",
+        "charset",
+        "size",
+        "isEncodingProblem",
+        "isTruncated",
+        "subParts",
+    ]
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/get",
+                {
+                    "ids": [mime_id],
+                    "properties": [
+                        "bodyStructure",
+                        "textBody",
+                        "htmlBody",
+                        "attachments",
+                        "bodyValues",
+                    ],
+                    "bodyProperties": full_props,
+                    "fetchAllBodyValues": True,
+                    "maxBodyValueBytes": 5,
+                },
+                "full",
+            ],
+            [
+                "Email/get",
+                {
+                    "ids": [mime_id],
+                    "properties": ["bodyStructure"],
+                    "bodyProperties": ["partId", "type"],
+                },
+                "filtered",
+            ],
+        ],
+    )
+    assert status == 200
+    full, filtered = body["methodResponses"]
+    email = full[1]["list"][0]
+    assert email["bodyStructure"]["type"] == "multipart/mixed"
+    assert len(email["bodyStructure"]["subParts"]) == 2
+    assert email["textBody"][0]["cid"] == "inline-1@example.invalid"
+    assert email["textBody"][0]["language"] == "fr"
+    assert email["textBody"][0]["location"] == "https://example.invalid/note"
+    assert email["attachments"][0]["name"] == "korean.txt"
+    assert email["attachments"][0]["blobId"].startswith("bl_")
+    assert email["bodyValues"]["1"]["isTruncated"] is True
+    assert "Caf" in email["bodyValues"]["1"]["value"]
+    assert email["bodyValues"]["2"]["isEncodingProblem"] is False
+    assert "partId" not in filtered[1]["list"][0]["bodyStructure"]
+    assert "subParts" not in filtered[1]["list"][0]["bodyStructure"]
+
+
+def test_z_email_parse(env):
+    raw = (
+        "From: Parser Test <parse@example.invalid>\r\n"
+        "To: t@example.invalid\r\n"
+        "Cc: c@example.invalid\r\n"
+        "Bcc: b@example.invalid\r\n"
+        "Subject: Folded parse subject\r\n"
+        "  continued\r\n"
+        "Date: Mon, 01 Jan 2026 12:00:00 +0000\r\n"
+        "Message-ID: <parse-cov@test>\r\n"
+        "In-Reply-To: <parse-root@test>\r\n"
+        "References: <parse-root@test>\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: text/plain; charset=UTF-8\r\n"
+        "\r\n"
+        "Parsed body content here.\r\n"
+    )
+    account_id = env.account_ids["alice"]
+    status, _, text = http_request(
+        18090, f"/jmap/upload/{account_id}", "alice", "alice-pass", raw.encode(), "message/rfc5322"
+    )
+    assert status == 201
+    blob_id = json.loads(text)["blobId"]
+
+    status, _, text = http_request(
+        18090,
+        f"/jmap/upload/{account_id}",
+        "alice",
+        "alice-pass",
+        b"just random text without headers",
+        "application/octet-stream",
+    )
+    assert status == 201
+    bad_id = json.loads(text)["blobId"]
+
+    status, body = env.post(
+        ALL_CAPS,
+        [
+            [
+                "Email/parse",
+                {
+                    "blobIds": [blob_id, bad_id, "up_nonexistentblob00000000"],
+                    "properties": [
+                        "id",
+                        "blobId",
+                        "threadId",
+                        "mailboxIds",
+                        "keywords",
+                        "receivedAt",
+                        "sentAt",
+                        "subject",
+                        "from",
+                        "to",
+                        "cc",
+                        "bcc",
+                        "textBody",
+                        "bodyValues",
+                    ],
+                    "bodyProperties": ["partId", "type", "size"],
+                    "fetchTextBodyValues": True,
+                    "maxBodyValueBytes": 10,
+                },
+                "p",
+            ]
+        ],
+    )
+    assert status == 200
+    res = body["methodResponses"][0][1]
+    assert res["accountId"] == account_id
+    assert res["notFound"] == ["up_nonexistentblob00000000"]
+    assert res["notParsable"] == [bad_id]
+    parsed = res["parsed"][blob_id]
+    assert parsed["id"] is None
+    assert parsed["threadId"] is None
+    assert parsed["mailboxIds"] is None
+    assert parsed["keywords"] is None
+    assert parsed["receivedAt"] is None
+    assert parsed["sentAt"] == "2026-01-01T12:00:00Z"
+    assert parsed["subject"] == "Folded parse subject continued"
+    assert parsed["from"][0]["email"] == "parse@example.invalid"
+    assert parsed["textBody"][0]["type"] == "text/plain"
+    assert "Parsed bod" in parsed["bodyValues"]["1"]["value"]
+    assert parsed["bodyValues"]["1"]["isTruncated"] is True

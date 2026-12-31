@@ -121,6 +121,21 @@ const char *jmap_json_str(const struct json_tree_node *node)
 	return json_tree_node_get_str(node);
 }
 
+bool jmap_json_intmax(const struct json_tree_node *node, intmax_t *val_r)
+{
+	const char *str;
+
+	if (node == NULL || !json_tree_node_is_number(node))
+		return FALSE;
+	if (json_tree_node_get_intmax(node, val_r) == 0)
+		return TRUE;
+	str = json_node_as_str(json_tree_node_get(node));
+	if (str == NULL || str[0] == '\0')
+		return FALSE;
+	*val_r = strtoimax(str, NULL, 10);
+	return TRUE;
+}
+
 bool jmap_json_copy_node(struct json_tree_node *parent, const char *name,
 			 const struct json_tree_node *src)
 {

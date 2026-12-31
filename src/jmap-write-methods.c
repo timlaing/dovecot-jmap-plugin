@@ -196,8 +196,13 @@ static const char *jmap_build_message(pool_t pool,
 	str_append(msg, to == NULL ? "alice@example.invalid" : to);
 	str_append(msg, "\r\nSubject: ");
 	str_append(msg, subject == NULL ? "(no subject)" : subject);
-	str_append(msg, "\r\nMessage-ID: <jmap-generated@example.invalid>\r\n"
-		"Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n\r\n");
+	{
+		static unsigned int sequence = 0;
+		str_printfa(msg,
+			"\r\nMessage-ID: <jmap-%ld-%u-%u@example.invalid>\r\n"
+			"Date: Mon, 28 Dec 2026 12:00:00 +0000\r\n\r\n",
+			(long)time(NULL), (unsigned int)getpid(), ++sequence);
+	}
 	str_append(msg, body);
 	if (str_len(msg) > max_size)
 		return NULL;
@@ -222,17 +227,11 @@ static bool jmap_state_matches(struct mail_user *user, pool_t pool,
 					   &mboxes, &ids);
 	} else {
 		ARRAY_TYPE(const_string) entries;
-		unsigned int i, count;
+		unsigned int count;
 		if (jmap_email_list(user, pool, &emails, &error) < 0)
 			return FALSE;
 		count = array_count(&emails);
-		t_array_init(&entries, count);
-		for (i = 0; i < count; i++) {
-			const struct jmap_email_record *rec = array_idx(&emails, i);
-			const char *entry = t_strdup_printf("%s:%"PRIuUOFF_T":%ld",
-				rec->id, rec->size, (long)rec->received_at);
-			array_append(&entries, &entry, 1);
-		}
+		jmap_email_state_entries(pool, &emails, &entries);
 		state = jmap_state_compute(pool, "em",
 			count == 0 ? NULL : array_front(&entries), count);
 	}
@@ -572,6 +571,7 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 		*not_updated, *destroyed, *not_destroyed, *node;
 	ARRAY_TYPE(jmap_mailbox_record) mailboxes;
 	const char *error = NULL, *if_in_state = jmap_arg_str(args, "ifInState");
+	const char *old_state = NULL;
 	pool_t pool = pool_datastack_create();
 
 	*error_r = JMAP_ERROR_INVALID_REQUEST;
@@ -585,6 +585,16 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 		*error_r = JMAP_ERROR_SERVER_ERROR;
 		return;
 	}
+	{
+		ARRAY_TYPE(jmap_email_record) old_emails;
+		ARRAY_TYPE(const_string) old_ids;
+		if (jmap_email_list(ctx->mail_user, pool, &old_emails, &error) == 0)
+			old_state = jmap_email_state(pool, ctx->state_dir,
+						     ctx->account_id, &old_emails,
+						     &old_ids);
+	}
+	(void)json_tree_node_add_string(response_args, "oldState",
+		old_state == NULL ? "" : old_state);
 	created = json_tree_node_add_object(response_args, "created");
 	not_created = json_tree_node_add_object(response_args, "notCreated");
 	updated = json_tree_node_add_array(response_args, "updated");
@@ -774,6 +784,17 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 			else
 				(void)json_tree_node_add_string(destroyed, NULL, id);
 		}
+	}
+	{
+		ARRAY_TYPE(jmap_email_record) new_emails;
+		ARRAY_TYPE(const_string) new_ids;
+		const char *new_state = old_state;
+		if (jmap_email_list(ctx->mail_user, pool, &new_emails, &error) == 0)
+			new_state = jmap_email_state(pool, ctx->state_dir,
+						     ctx->account_id, &new_emails,
+						     &new_ids);
+		(void)json_tree_node_add_string(response_args, "newState",
+			new_state == NULL ? "" : new_state);
 	}
 	*error_r = JMAP_ERROR_INVALID_REQUEST;
 }

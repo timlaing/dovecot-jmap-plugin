@@ -83,6 +83,32 @@ int main(void)
 		return 1;
 	}
 	json_tree_unref(&tree);
+	{
+		static const char *props_json =
+			"[\"id\",\"name\",\"role\",\"totalEmails\"]";
+		struct json_tree *props_tree = NULL;
+		if (!jmap_json_parse(props_json, strlen(props_json),
+				     &props_tree, NULL))
+			return 1;
+		tree = jmap_mailbox_serialize_filtered(&rec,
+			json_tree_get_root(props_tree));
+		if (tree == NULL) {
+			json_tree_unref(&props_tree);
+			return 1;
+		}
+		text = jmap_json_to_text(tree);
+		if (strstr(text, "\"totalEmails\":7") == NULL ||
+		    strstr(text, "\"unreadEmails\"") != NULL ||
+		    strstr(text, "\"myRights\"") != NULL ||
+		    strstr(text, "\"sortOrder\"") != NULL) {
+			fprintf(stderr, "invalid filtered Mailbox JSON: %s\n", text);
+			json_tree_unref(&tree);
+			json_tree_unref(&props_tree);
+			return 1;
+		}
+		json_tree_unref(&tree);
+		json_tree_unref(&props_tree);
+	}
 	printf("mailbox role, ID and serialization tests OK\n");
 	return 0;
 }

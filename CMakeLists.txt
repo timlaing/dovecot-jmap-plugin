@@ -61,6 +61,7 @@ add_library(jmap-core STATIC
     src/jmap-routes.c
     src/jmap-mailbox.c
     src/jmap-email.c
+    src/jmap-mime.c
     src/jmap-blob.c
     src/jmap-state.c
     src/jmap-read-methods.c
