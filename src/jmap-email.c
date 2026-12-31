@@ -231,29 +231,61 @@ static bool jmap_want_property(const struct json_tree_node *properties,
 	return FALSE;
 }
 
+static void jmap_serialize_urls(struct json_tree_node *root,
+				const char *name, const char *value)
+{
+	struct json_tree_node *arr = json_tree_node_add_array(root, name);
+	const char *p = value;
+
+	while ((p = strchr(p, '<')) != NULL) {
+		const char *gt = strchr(p + 1, '>');
+		if (gt == NULL)
+			break;
+		(void)json_tree_node_add_string(arr, NULL,
+			t_strndup(p + 1, (size_t)(gt - p - 1)));
+		p = gt + 1;
+	}
+}
+
 static void jmap_serialize_custom_header(struct json_tree_node *root,
 					 const struct jmap_email_record *rec,
 					 const char *prop)
 {
 	const char *wanted = prop + strlen("header:");
-	const char *suffix = strrchr(wanted, ':');
+	const char *colon = strrchr(wanted, ':');
+	const char *form = colon == NULL ? "asText" : colon + 1;
+	const char *value = NULL;
 	unsigned int i, count = array_count(&rec->header_names);
-	struct json_tree_node *arr;
 
-	if (suffix != NULL)
-		wanted = t_strndup(wanted, (size_t)(suffix - wanted));
-	arr = json_tree_node_add_array(root, prop);
+	if (colon != NULL)
+		wanted = t_strndup(wanted, (size_t)(colon - wanted));
 	for (i = 0; i < count; i++) {
 		const char *const *names = array_idx(&rec->header_names, i);
 		const char *const *values = array_idx(&rec->header_values, i);
-		struct json_tree_node *h;
-
-		if (strcasecmp(*names, wanted) != 0)
-			continue;
-		h = json_tree_node_add_object(arr, NULL);
-		(void)json_tree_node_add_string(h, "name", *names);
-		(void)json_tree_node_add_string(h, "value", *values);
+		if (strcasecmp(*names, wanted) == 0) {
+			value = *values;
+			break;
+		}
 	}
+	if (value == NULL)
+		return;
+	if (strcmp(form, "asAddresses") == 0)
+		jmap_serialize_addresses(root, prop, value);
+	else if (strcmp(form, "asMessageIds") == 0)
+		jmap_serialize_message_ids(root, prop, value);
+	else if (strcmp(form, "asDate") == 0)
+		(void)json_tree_node_add_string(root, prop, value);
+	else if (strcmp(form, "asURLs") == 0)
+		jmap_serialize_urls(root, prop, value);
+	else if (strcmp(form, "asGroupedAddresses") == 0) {
+		struct json_tree_node *groups =
+			json_tree_node_add_array(root, prop);
+		struct json_tree_node *group =
+			json_tree_node_add_object(groups, NULL);
+		(void)json_tree_node_add_null(group, "name");
+		jmap_serialize_addresses(group, "addresses", value);
+	} else
+		(void)json_tree_node_add_string(root, prop, value);
 }
 
 struct json_tree *jmap_email_serialize(const struct jmap_email_record *rec)

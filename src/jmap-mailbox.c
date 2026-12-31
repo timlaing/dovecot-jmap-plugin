@@ -47,7 +47,25 @@ const char *jmap_mailbox_id_from_guid(const guid_128_t guid)
 	return t_strconcat("mb_", binary_to_hex(guid, sizeof(guid_128_t)), NULL);
 }
 
-struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec)
+static bool jmap_mb_want(const struct json_tree_node *properties,
+			 const char *name)
+{
+	struct json_tree_node *child;
+
+	if (properties == NULL || !json_tree_node_is_array(properties))
+		return TRUE;
+	for (child = json_tree_node_get_child(properties); child != NULL;
+	     child = json_tree_node_get_next(child)) {
+		const char *prop = jmap_json_str(child);
+		if (prop != NULL && strcmp(prop, name) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+struct json_tree *
+jmap_mailbox_serialize_filtered(const struct jmap_mailbox_record *rec,
+				const struct json_tree_node *properties)
 {
 	struct json_tree_node *root, *rights;
 	struct json_tree *tree;
@@ -58,23 +76,35 @@ struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec)
 	tree = json_tree_node_get_tree(root);
 
 	(void)json_tree_node_add_string(root, "id", rec->id);
-	(void)json_tree_node_add_string(root, "name", rec->name);
-	if (rec->parent_id != NULL)
-		(void)json_tree_node_add_string(root, "parentId", rec->parent_id);
-	else
-		(void)json_tree_node_add_null(root, "parentId");
-	if (rec->role != NULL)
-		(void)json_tree_node_add_string(root, "role", rec->role);
-	else
-		(void)json_tree_node_add_null(root, "role");
-	(void)json_tree_node_add_number_int(root, "unreadEmails",
-					    rec->unread_emails);
-	(void)json_tree_node_add_number_int(root, "totalEmails",
-					    rec->total_emails);
-	(void)json_tree_node_add_number_int(root, "unreadThreads",
-					    rec->unread_threads);
-	(void)json_tree_node_add_number_int(root, "totalThreads",
-					    rec->total_threads);
+	if (jmap_mb_want(properties, "name"))
+		(void)json_tree_node_add_string(root, "name", rec->name);
+	if (jmap_mb_want(properties, "parentId")) {
+		if (rec->parent_id != NULL)
+			(void)json_tree_node_add_string(root, "parentId",
+							rec->parent_id);
+		else
+			(void)json_tree_node_add_null(root, "parentId");
+	}
+	if (jmap_mb_want(properties, "role")) {
+		if (rec->role != NULL)
+			(void)json_tree_node_add_string(root, "role", rec->role);
+		else
+			(void)json_tree_node_add_null(root, "role");
+	}
+	if (jmap_mb_want(properties, "unreadEmails"))
+		(void)json_tree_node_add_number_int(root, "unreadEmails",
+						    rec->unread_emails);
+	if (jmap_mb_want(properties, "totalEmails"))
+		(void)json_tree_node_add_number_int(root, "totalEmails",
+						    rec->total_emails);
+	if (jmap_mb_want(properties, "unreadThreads"))
+		(void)json_tree_node_add_number_int(root, "unreadThreads",
+						    rec->unread_threads);
+	if (jmap_mb_want(properties, "totalThreads"))
+		(void)json_tree_node_add_number_int(root, "totalThreads",
+						    rec->total_threads);
+	if (!jmap_mb_want(properties, "myRights"))
+		return tree;
 	rights = json_tree_node_add_object(root, "myRights");
 	(void)json_tree_node_add_boolean(rights, "mayReadItems", TRUE);
 	(void)json_tree_node_add_boolean(rights, "mayAddItems", writable);
@@ -84,10 +114,18 @@ struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec)
 	(void)json_tree_node_add_boolean(rights, "mayCreateChild", writable);
 	(void)json_tree_node_add_boolean(rights, "mayRename", writable);
 	(void)json_tree_node_add_boolean(rights, "mayDelete", writable);
-	(void)json_tree_node_add_boolean(root, "isSubscribed",
-					 rec->is_subscribed);
-	(void)json_tree_node_add_number_int(root, "sortOrder", rec->sort_order);
+	if (jmap_mb_want(properties, "isSubscribed"))
+		(void)json_tree_node_add_boolean(root, "isSubscribed",
+						 rec->is_subscribed);
+	if (jmap_mb_want(properties, "sortOrder"))
+		(void)json_tree_node_add_number_int(root, "sortOrder",
+						    rec->sort_order);
 	return tree;
+}
+
+struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec)
+{
+	return jmap_mailbox_serialize_filtered(rec, NULL);
 }
 
 static const char *jmap_mailbox_basename(const char *vname, char sep)
@@ -255,12 +293,33 @@ void jmap_mailbox_get_handler(const struct jmap_dispatch_ctx *ctx,
 	ARRAY_TYPE(jmap_mailbox_record) records;
 	ARRAY_TYPE(const_string) requested_ids;
 	const struct json_tree_node *ids_node;
+	const struct json_tree_node *properties =
+		jmap_json_member(args, "properties");
 	const struct jmap_mailbox_record *rec;
 	const char *error = NULL, *id;
 	struct json_tree_node *list, *not_found;
 	bool ids_all;
 	unsigned int i, j;
 
+	if (properties != NULL && !json_tree_node_is_null(properties)) {
+		struct json_tree_node *child;
+		if (!json_tree_node_is_array(properties)) {
+			jmap_set_method_error(response_args,
+				JMAP_ERROR_INVALID_REQUEST,
+				"properties must be an array or null", call_id);
+			return;
+		}
+		for (child = json_tree_node_get_child(properties); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			if (jmap_json_str(child) == NULL) {
+				jmap_set_method_error(response_args,
+					JMAP_ERROR_INVALID_REQUEST,
+					"properties entries must be strings",
+					call_id);
+				return;
+			}
+		}
+	}
 	if (ctx->mail_user == NULL) {
 		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
 			"Storage unavailable", call_id);
@@ -317,7 +376,8 @@ void jmap_mailbox_get_handler(const struct jmap_dispatch_ctx *ctx,
 		if (!wanted)
 			continue;
 		{
-			struct json_tree *mbox = jmap_mailbox_serialize(rec);
+			struct json_tree *mbox =
+				jmap_mailbox_serialize_filtered(rec, properties);
 			if (mbox != NULL) {
 				(void)jmap_json_copy_node(list, NULL,
 					json_tree_get_root(mbox));

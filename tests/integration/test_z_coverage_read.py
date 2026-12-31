@@ -308,22 +308,19 @@ def test_z_mailbox_query_pagination_and_anchor(env):
     )
     assert status == 200
     p0, p1, pneg, pnegbig, pout, poutneg, ptype, pfound, pmiss, psort = body["methodResponses"]
-    # Numeric arguments lose their integer content type in dispatch, so the
-    # default position (0) and limit (64) apply; anchors still take effect.
     expected = p0[1]["ids"]
-    assert 1 <= len(expected) <= 64
-    assert expected[0] == first_id
-    assert p1[1]["ids"] == expected
-    assert pneg[1]["ids"] == expected
-    assert pnegbig[1]["ids"] == expected
-    assert pnegbig[1]["total"] == p0[1]["total"]
-    assert pout[1]["ids"] == expected
-    assert poutneg[1]["total"] == p0[1]["total"]
-    assert ptype[1]["total"] == p0[1]["total"]
-    assert pfound[1]["ids"] == expected
+    assert expected == [first_id]
+    total = p0[1]["total"]
+    assert p1[1]["ids"] == pnegbig[1]["ids"][1:2]
+    assert pneg[1]["ids"] == pnegbig[1]["ids"][-1:]
+    assert pnegbig[1]["total"] == total
+    assert pout[1]["ids"] == []
+    assert poutneg[1]["total"] == total
+    assert ptype[1]["total"] == total
+    assert pfound[1]["ids"] == [first_id]
     assert pmiss[0] == "error"
     assert "anchorNotFound" in pmiss[1]["type"]
-    assert psort[1]["ids"] == expected
+    assert psort[1]["total"] == total
 
 
 def test_z_mailbox_query_changes_branches(env):
@@ -645,17 +642,16 @@ def test_z_email_query_pagination_and_anchor(env):
     assert status == 200
     p0, pneg, pnegbig, pout, poutneg, pfound, pmiss, psort = body["methodResponses"]
     expected = p0[1]["ids"]
-    assert 1 <= len(expected) <= 64
-    assert expected[0] == first_id
-    assert pneg[1]["ids"] == expected
-    assert pnegbig[1]["ids"] == expected
-    assert pnegbig[1]["total"] == p0[1]["total"]
-    assert pout[1]["ids"] == expected
-    assert poutneg[1]["total"] == p0[1]["total"]
-    assert pfound[1]["ids"] == expected
+    assert expected == [first_id]
+    total = p0[1]["total"]
+    assert pneg[1]["ids"] == pnegbig[1]["ids"][-1:]
+    assert pnegbig[1]["total"] == total
+    assert pout[1]["ids"] == []
+    assert poutneg[1]["total"] == total
+    assert pfound[1]["ids"] == [first_id]
     assert pmiss[0] == "error"
     assert "anchorNotFound" in pmiss[1]["type"]
-    assert set(psort[1]["ids"]) == set(expected)
+    assert set(psort[1]["ids"]) == set(pnegbig[1]["ids"][:64])
 
 
 def test_z_search_snippet_get_filters(env):
