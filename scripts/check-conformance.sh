@@ -184,7 +184,7 @@ CATEGORIES=(
   "identity:13"
   "submission:13"
   "search-snippet:5"
-  "vacation:10"
+  "vacation:0"
 )
 
 for entry in "${CATEGORIES[@]}"; do

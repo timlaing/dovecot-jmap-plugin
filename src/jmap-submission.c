@@ -18,16 +18,17 @@
 #include "jmap-submission.h"
 #include "jmap-mailbox.h"
 #include "message-address.h"
-#include <stdio.h>
 #include "jmap-write-methods.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #define JMAP_MAX_SUBMISSION_OBJECTS 64U
@@ -381,69 +382,98 @@ static const char *jmap_vacation_file(const char *state_dir,
 			   jmap_state_account_hash(account_id), NULL);
 }
 
-static void jmap_vacation_load(const char *state_dir, const char *account_id,
-			      bool *enabled_r, char **from_r, char **to_r,
-			      char **subject_r, char **text_r, char **html_r)
+static const char *const vacation_fields[] = {
+	"fromDate", "toDate", "subject", "textBody", "htmlBody"
+};
+
+static int jmap_vacation_load(const char *path, bool *enabled_r,
+			      const char **values, const char **state_r)
 {
-	FILE *f;
-	char line[4096];
+	FILE *f = fopen(path, "r");
+	string_t *data = t_str_new(4096);
+	struct json_tree *tree = NULL;
+	struct json_tree_node *root;
+	char buf[4096];
+	size_t size;
+	bool failed;
 
 	*enabled_r = FALSE;
-	*from_r = NULL;
-	*to_r = NULL;
-	*subject_r = NULL;
-	*text_r = NULL;
-	*html_r = NULL;
-	if (state_dir == NULL || account_id == NULL)
-		return;
-	f = fopen(jmap_vacation_file(state_dir, account_id), "r");
+	*state_r = "vacation-initial";
 	if (f == NULL)
-		return;
-	while (fgets(line, sizeof(line), f) != NULL) {
-		char *eq = strchr(line, '=');
-		char *nl;
-		if (eq == NULL)
-			continue;
-		*eq = '\0';
-		eq++;
-		nl = strchr(eq, '\n');
-		if (nl != NULL)
-			*nl = '\0';
-		if (strcmp(line, "isEnabled") == 0)
-			*enabled_r = (strcmp(eq, "true") == 0);
-		else if (strcmp(line, "fromDate") == 0 && eq[0] != '\0')
-			*from_r = p_strdup(pool_datastack_create(), eq);
-		else if (strcmp(line, "toDate") == 0 && eq[0] != '\0')
-			*to_r = p_strdup(pool_datastack_create(), eq);
-		else if (strcmp(line, "subject") == 0 && eq[0] != '\0')
-			*subject_r = p_strdup(pool_datastack_create(), eq);
-		else if (strcmp(line, "textBody") == 0 && eq[0] != '\0')
-			*text_r = p_strdup(pool_datastack_create(), eq);
-		else if (strcmp(line, "htmlBody") == 0 && eq[0] != '\0')
-			*html_r = p_strdup(pool_datastack_create(), eq);
+		return errno == ENOENT ? 0 : -1;
+	while ((size = fread(buf, 1, sizeof(buf), f)) != 0) {
+		str_append_data(data, buf, size);
+		if (str_len(data) > JMAP_JSON_MAX_STRING * 8)
+			break;
 	}
-	(void)fclose(f);
+	failed = ferror(f) != 0;
+	if (fclose(f) < 0 || failed ||
+	    !jmap_json_parse(str_c(data), str_len(data), &tree, NULL))
+		return -1;
+	root = json_tree_get_root(tree);
+	const char *state = jmap_arg_str(root, "state");
+	if (state == NULL) {
+		json_tree_unref(&tree);
+		return -1;
+	}
+	*state_r = t_strdup(state);
+	const struct json_tree_node *enabled = jmap_json_member(root, "isEnabled");
+	*enabled_r = enabled != NULL && json_tree_node_is_true(enabled);
+	for (unsigned int i = 0; i < N_ELEMENTS(vacation_fields); i++) {
+		const char *value = jmap_arg_str(root, vacation_fields[i]);
+		values[i] = value == NULL ? NULL : t_strdup(value);
+	}
+	json_tree_unref(&tree);
+	return 0;
 }
 
-static void jmap_vacation_save(const char *state_dir, const char *account_id,
-			      bool enabled, const char *from, const char *to,
-			      const char *subject, const char *text,
-			      const char *html)
+static void jmap_vacation_add_values(struct json_tree_node *obj, bool enabled,
+				    const char *const *values)
 {
+	(void)json_tree_node_add_boolean(obj, "isEnabled", enabled);
+	for (unsigned int i = 0; i < N_ELEMENTS(vacation_fields); i++) {
+		if (values[i] == NULL)
+			(void)json_tree_node_add_null(obj, vacation_fields[i]);
+		else
+			(void)json_tree_node_add_string(obj, vacation_fields[i], values[i]);
+	}
+}
+
+static int jmap_vacation_save(const char *path, bool enabled,
+			      const char *const *values, const char *state)
+{
+	struct json_tree_node *root;
+	struct json_tree *tree;
+	char *tmp = t_strdup_noconst(t_strconcat(path, ".XXXXXX", NULL));
+	const char *data;
+	int fd;
+	bool failed;
 	FILE *f;
 
-	if (state_dir == NULL || account_id == NULL)
-		return;
-	f = fopen(jmap_vacation_file(state_dir, account_id), "w");
-	if (f == NULL)
-		return;
-	fprintf(f, "isEnabled=%s\n", enabled ? "true" : "false");
-	fprintf(f, "fromDate=%s\n", from == NULL ? "" : from);
-	fprintf(f, "toDate=%s\n", to == NULL ? "" : to);
-	fprintf(f, "subject=%s\n", subject == NULL ? "" : subject);
-	fprintf(f, "textBody=%s\n", text == NULL ? "" : text);
-	fprintf(f, "htmlBody=%s\n", html == NULL ? "" : html);
-	(void)fclose(f);
+	if (!json_tree_create_object(&root))
+		return -1;
+	tree = json_tree_node_get_tree(root);
+	(void)json_tree_node_add_string(root, "state", state);
+	jmap_vacation_add_values(root, enabled, values);
+	data = t_strdup(jmap_json_to_text(tree));
+	json_tree_unref(&tree);
+	if (strlen(data) > JMAP_JSON_MAX_STRING * 8)
+		return -1;
+	fd = mkstemp(tmp);
+	if (fd < 0)
+		return -1;
+	f = fdopen(fd, "w");
+	if (f == NULL) {
+		(void)close(fd);
+		(void)unlink(tmp);
+		return -1;
+	}
+	failed = fputs(data, f) == EOF;
+	if (fclose(f) < 0 || failed || rename(tmp, path) < 0) {
+		(void)unlink(tmp);
+		return -1;
+	}
+	return 0;
 }
 
 void jmap_vacation_get_handler(const struct jmap_dispatch_ctx *ctx,
@@ -456,12 +486,18 @@ void jmap_vacation_get_handler(const struct jmap_dispatch_ctx *ctx,
 {
 	const struct json_tree_node *ids_node = jmap_json_member(args, "ids");
 	bool ids_all = ids_node == NULL || json_tree_node_is_null(ids_node);
-	bool enabled = FALSE;
-	char *from = NULL, *to = NULL, *subject = NULL, *text = NULL, *html = NULL;
+	bool enabled, include = ids_all;
+	const char *values[N_ELEMENTS(vacation_fields)] = { NULL };
+	const char *state;
 	struct json_tree_node *list, *not_found;
 
-	jmap_vacation_load(ctx->state_dir, ctx->account_id, &enabled, &from, &to,
-			   &subject, &text, &html);
+	if (ctx->state_dir == NULL || ctx->account_id == NULL ||
+	    jmap_vacation_load(jmap_vacation_file(ctx->state_dir, ctx->account_id),
+			       &enabled, values, &state) < 0) {
+		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+				      "Vacation settings unavailable", call_id);
+		return;
+	}
 	list = json_tree_node_add_array(response_args, "list");
 	not_found = json_tree_node_add_array(response_args, "notFound");
 	if (!ids_all && json_tree_node_is_array(ids_node)) {
@@ -471,61 +507,18 @@ void jmap_vacation_get_handler(const struct jmap_dispatch_ctx *ctx,
 			const char *rid = jmap_json_str(c);
 			if (rid == NULL)
 				continue;
-			if (strcmp(rid, "singleton") == 0) {
-				struct json_tree_node *obj =
-					json_tree_node_add_object(list, NULL);
-				(void)json_tree_node_add_string(obj, "id", "singleton");
-				(void)json_tree_node_add_boolean(obj, "isEnabled", enabled);
-				if (from == NULL || from[0] == '\0')
-					(void)json_tree_node_add_null(obj, "fromDate");
-				else
-					(void)json_tree_node_add_string(obj, "fromDate", from);
-				if (to == NULL || to[0] == '\0')
-					(void)json_tree_node_add_null(obj, "toDate");
-				else
-					(void)json_tree_node_add_string(obj, "toDate", to);
-				if (subject == NULL || subject[0] == '\0')
-					(void)json_tree_node_add_null(obj, "subject");
-				else
-					(void)json_tree_node_add_string(obj, "subject", subject);
-				if (text == NULL || text[0] == '\0')
-					(void)json_tree_node_add_null(obj, "textBody");
-				else
-					(void)json_tree_node_add_string(obj, "textBody", text);
-				if (html == NULL || html[0] == '\0')
-					(void)json_tree_node_add_null(obj, "htmlBody");
-				else
-					(void)json_tree_node_add_string(obj, "htmlBody", html);
-			} else {
+			if (strcmp(rid, "singleton") == 0)
+				include = TRUE;
+			else
 				(void)json_tree_node_add_string(not_found, NULL, rid);
-			}
 		}
-	} else {
+	}
+	if (include) {
 		struct json_tree_node *obj = json_tree_node_add_object(list, NULL);
 		(void)json_tree_node_add_string(obj, "id", "singleton");
-		(void)json_tree_node_add_boolean(obj, "isEnabled", enabled);
-		if (from == NULL || from[0] == '\0')
-			(void)json_tree_node_add_null(obj, "fromDate");
-		else
-			(void)json_tree_node_add_string(obj, "fromDate", from);
-		if (to == NULL || to[0] == '\0')
-			(void)json_tree_node_add_null(obj, "toDate");
-		else
-			(void)json_tree_node_add_string(obj, "toDate", to);
-		if (subject == NULL || subject[0] == '\0')
-			(void)json_tree_node_add_null(obj, "subject");
-		else
-			(void)json_tree_node_add_string(obj, "subject", subject);
-		if (text == NULL || text[0] == '\0')
-			(void)json_tree_node_add_null(obj, "textBody");
-		else
-			(void)json_tree_node_add_string(obj, "textBody", text);
-		if (html == NULL || html[0] == '\0')
-			(void)json_tree_node_add_null(obj, "htmlBody");
-		else
-			(void)json_tree_node_add_string(obj, "htmlBody", html);
+		jmap_vacation_add_values(obj, enabled, values);
 	}
-	(void)json_tree_node_add_string(response_args, "state", "singleton");
+	(void)json_tree_node_add_string(response_args, "state", state);
 }
 
 void jmap_vacation_set_handler(const struct jmap_dispatch_ctx *ctx,
@@ -537,7 +530,27 @@ void jmap_vacation_set_handler(const struct jmap_dispatch_ctx *ctx,
 	const char *call_id ATTR_UNUSED)
 {
 	const struct json_tree_node *node = jmap_json_member(args, "update");
-	struct json_tree_node *updated = json_tree_node_add_array(
+	const char *values[N_ELEMENTS(vacation_fields)] = { NULL };
+	const char *old_state, *new_state, *path;
+	const char *if_in_state = jmap_arg_str(args, "ifInState");
+	bool enabled;
+	int lock_fd = -1;
+
+	if (ctx->state_dir == NULL || ctx->account_id == NULL)
+		goto storage_error;
+	path = jmap_vacation_file(ctx->state_dir, ctx->account_id);
+	lock_fd = open(t_strconcat(path, ".lock", NULL), O_CREAT | O_RDWR, 0600);
+	if (lock_fd < 0 || flock(lock_fd, LOCK_EX) < 0 ||
+	    jmap_vacation_load(path, &enabled, values, &old_state) < 0)
+		goto storage_error;
+	if (if_in_state != NULL && strcmp(if_in_state, old_state) != 0) {
+		(void)close(lock_fd);
+		jmap_set_method_error(response_args, JMAP_ERROR_STATE_MISMATCH,
+				      "ifInState does not match", call_id);
+		return;
+	}
+	new_state = old_state;
+	struct json_tree_node *updated = json_tree_node_add_object(
 		response_args, "updated");
 	struct json_tree_node *not_updated = json_tree_node_add_object(
 		response_args, "notUpdated");
@@ -545,11 +558,6 @@ void jmap_vacation_set_handler(const struct jmap_dispatch_ctx *ctx,
 		response_args, "notCreated");
 	struct json_tree_node *not_destroyed = json_tree_node_add_object(
 		response_args, "notDestroyed");
-	bool enabled = FALSE;
-	char *from = NULL, *to = NULL, *subject = NULL, *text = NULL, *html = NULL;
-
-	jmap_vacation_load(ctx->state_dir, ctx->account_id, &enabled, &from, &to,
-			   &subject, &text, &html);
 	if (node != NULL && json_tree_node_is_object(node)) {
 		struct json_tree_node *child;
 		for (child = json_tree_node_get_child(node); child != NULL;
@@ -560,60 +568,38 @@ void jmap_vacation_set_handler(const struct jmap_dispatch_ctx *ctx,
 					JMAP_ERROR_NOT_FOUND, "Unknown identity");
 				continue;
 			}
-			{
-				const struct json_tree_node *v;
-				v = jmap_json_member(child, "isEnabled");
-				if (v != NULL && json_tree_node_is_boolean(v))
-					enabled = json_tree_node_is_true(v);
-				v = jmap_json_member(child, "fromDate");
-				if (v != NULL) {
-					if (json_tree_node_is_null(v))
-						from = NULL;
-					else {
-						const char *s = jmap_json_str(v);
-						if (s != NULL) from = p_strdup(pool_datastack_create(), s);
-					}
-				}
-				v = jmap_json_member(child, "toDate");
-				if (v != NULL) {
-					if (json_tree_node_is_null(v))
-						to = NULL;
-					else {
-						const char *s = jmap_json_str(v);
-						if (s != NULL) to = p_strdup(pool_datastack_create(), s);
-					}
-				}
-				v = jmap_json_member(child, "subject");
-				if (v != NULL) {
-					if (json_tree_node_is_null(v))
-						subject = NULL;
-					else {
-						const char *s = jmap_json_str(v);
-						if (s != NULL) subject = p_strdup(pool_datastack_create(), s);
-					}
-				}
-				v = jmap_json_member(child, "textBody");
-				if (v != NULL) {
-					if (json_tree_node_is_null(v))
-						text = NULL;
-					else {
-						const char *s = jmap_json_str(v);
-						if (s != NULL) text = p_strdup(pool_datastack_create(), s);
-					}
-				}
-				v = jmap_json_member(child, "htmlBody");
-				if (v != NULL) {
-					if (json_tree_node_is_null(v))
-						html = NULL;
-					else {
-						const char *s = jmap_json_str(v);
-						if (s != NULL) html = p_strdup(pool_datastack_create(), s);
-					}
-				}
+			const struct json_tree_node *v = jmap_json_member(child, "isEnabled");
+			bool changed = FALSE;
+			if (v != NULL && json_tree_node_is_boolean(v)) {
+				changed = enabled != json_tree_node_is_true(v);
+				enabled = json_tree_node_is_true(v);
 			}
-			jmap_vacation_save(ctx->state_dir, ctx->account_id, enabled,
-				from, to, subject, text, html);
-			(void)json_tree_node_add_string(updated, NULL, "singleton");
+			for (unsigned int i = 0; i < N_ELEMENTS(vacation_fields); i++) {
+				const struct json_tree_node *field =
+					jmap_json_member(child, vacation_fields[i]);
+				const char *value = jmap_json_str(field);
+				if (field == NULL ||
+				    (value == NULL && !json_tree_node_is_null(field)))
+					continue;
+				if ((values[i] == NULL) != (value == NULL) ||
+				    (values[i] != NULL && value != NULL &&
+				     strcmp(values[i], value) != 0))
+					changed = TRUE;
+				values[i] = value;
+			}
+			if (!changed) {
+				(void)json_tree_node_add_null(updated, "singleton");
+				continue;
+			}
+			const char *next = jmap_state_compute(pool_datastack_create(),
+							      "vacation", &new_state, 1);
+			if (jmap_vacation_save(path, enabled, values, next) < 0) {
+				jmap_add_object_error(not_updated, iid,
+					JMAP_ERROR_SERVER_ERROR, "Cannot save vacation settings");
+				break;
+			}
+			new_state = next;
+			(void)json_tree_node_add_null(updated, "singleton");
 		}
 	}
 	if (jmap_json_member(args, "create") != NULL) {
@@ -641,8 +627,16 @@ void jmap_vacation_set_handler(const struct jmap_dispatch_ctx *ctx,
 			}
 		}
 	}
-	(void)json_tree_node_add_string(response_args, "oldState", "singleton");
-	(void)json_tree_node_add_string(response_args, "newState", "singleton");
+	(void)close(lock_fd);
+	(void)json_tree_node_add_string(response_args, "oldState", old_state);
+	(void)json_tree_node_add_string(response_args, "newState", new_state);
+	return;
+
+storage_error:
+	if (lock_fd >= 0)
+		(void)close(lock_fd);
+	jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
+			      "Vacation settings unavailable", call_id);
 }
 
 /* Minimal SMTP client for the container-local mock sink only. */

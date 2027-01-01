@@ -30,3 +30,10 @@ Issue numbers above are the verified mapping checked by
 Docker verification evidence for every item is recorded in its PR and in
 [Testing](development/testing.md). Release publication requires explicit owner
 authorization; see [Releasing](development/releasing.md).
+
+## RFC 8621 VacationResponse
+
+VacationResponse configuration is being prepared in PR #63. The capability
+stays disabled until Dovecot delivery can send automatic replies. Before
+advertising it, add a synthetic delivery test that verifies a reply reaches
+the test SMTP sink and restore the VacationResponse conformance floor.

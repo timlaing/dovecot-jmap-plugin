@@ -492,6 +492,34 @@ int main(void)
 			}
 		}
 	}
+	if (!parse_filter(pool, "{\"parentId\":\"mb_parent\"}", &root) ||
+	    jmap_filter_eval_mailbox(root, &mbox)) {
+		fprintf(stderr, "parent filter matched a top-level mailbox\n");
+		return 1;
+	}
+	mbox.parent_id = "mb_parent";
+	if (!jmap_filter_eval_mailbox(root, &mbox)) {
+		fprintf(stderr, "parent filter did not match the child mailbox\n");
+		return 1;
+	}
+	if (!parse_filter(pool,
+		"{\"field\":\"inMailboxOtherThan\",\"operator\":\"eq\",\"value\":\"mb_inbox\"}",
+		&root) || jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "legacy mailbox exclusion matched its excluded mailbox\n");
+		return 1;
+	}
+	{
+		struct json_tree *tree = NULL;
+		struct jmap_filter_context ctx = { .depth = JMAP_FILTER_MAX_DEPTH };
+		if (!jmap_json_parse("{}", 2, &tree, NULL))
+			return 1;
+		bool accepted = jmap_filter_parse(json_tree_get_root(tree), pool, &root, &ctx);
+		json_tree_unref(&tree);
+		if (accepted || ctx.error == NULL) {
+			fprintf(stderr, "filter parser accepted a node past the depth limit\n");
+			return 1;
+		}
+	}
 	pool_unref(&pool);
 	printf("RFC 8621 filter AST, comparators and bounds OK\n");
 	return 0;

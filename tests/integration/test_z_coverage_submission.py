@@ -386,12 +386,11 @@ def test_z_identity_and_submission_reads(env):
     assert isinstance(body["methodResponses"][0][1]["ids"], list)
 
 
-VR = "urn:ietf:params:jmap:vacationresponse"
-ALL_VR = [CORE, MAIL, SUB, VR]
+ALL_VR = ALL_CAPS
 
 
-def test_z_identity_vacation_and_submission_set_paths(env):
-    """Exercise Identity/VacationResponse/EmailSubmission handlers for coverage."""
+def test_z_identity_and_submission_set_paths(env):
+    """Exercise Identity and EmailSubmission handlers."""
     # Identity/get with ids + properties
     status, body = env.post(ALL_VR, [["Identity/get", {}, "i0"]])
     assert status == 200
@@ -401,7 +400,13 @@ def test_z_identity_vacation_and_submission_set_paths(env):
 
     status, body = env.post(
         ALL_VR,
-        [["Identity/get", {"ids": [ident_id, "nope"], "properties": ["id", "email", "name"]}, "i1"]],
+        [
+            [
+                "Identity/get",
+                {"ids": [ident_id, "nope"], "properties": ["id", "email", "name"]},
+                "i1",
+            ]
+        ],
     )
     assert status == 200
     args = body["methodResponses"][0][1]
@@ -411,7 +416,22 @@ def test_z_identity_vacation_and_submission_set_paths(env):
     # Identity/set: update supported field (create/destroy ignored by handler)
     status, body = env.post(
         ALL_VR,
-        [["Identity/set", {"update": {ident_id: {"name": "Coverage Name", "textSignature": "sig", "htmlSignature": "<b>s</b>", "replyTo": None}}}, "i2"]],
+        [
+            [
+                "Identity/set",
+                {
+                    "update": {
+                        ident_id: {
+                            "name": "Coverage Name",
+                            "textSignature": "sig",
+                            "htmlSignature": "<b>s</b>",
+                            "replyTo": None,
+                        }
+                    }
+                },
+                "i2",
+            ]
+        ],
     )
     assert status == 200
     sargs = body["methodResponses"][0][1]
@@ -421,47 +441,6 @@ def test_z_identity_vacation_and_submission_set_paths(env):
     assert status == 200
     got = body["methodResponses"][0][1]["list"][0]
     assert got["name"] == "Coverage Name"
-
-    # VacationResponse/get variations
-    status, body = env.post(ALL_VR, [["VacationResponse/get", {}, "v0"]])
-    assert status == 200
-    vlist = body["methodResponses"][0][1]["list"]
-    assert len(vlist) == 1
-    assert vlist[0]["id"] == "singleton"
-
-    status, body = env.post(ALL_VR, [["VacationResponse/get", {"ids": ["singleton"]}, "v1"]])
-    assert status == 200
-    args = body["methodResponses"][0][1]
-    assert len(args["list"]) == 1
-    assert args["notFound"] == []
-
-    status, body = env.post(ALL_VR, [["VacationResponse/get", {"ids": ["other"]}, "v2"]])
-    assert status == 200
-    args = body["methodResponses"][0][1]
-    assert args["list"] == []
-    assert "other" in args["notFound"]
-
-    # VacationResponse/set update
-    status, body = env.post(
-        ALL_VR,
-        [["VacationResponse/set", {"update": {"singleton": {"isEnabled": True, "subject": "Away", "textBody": "Out", "htmlBody": "<p>Out</p>"}}, "create": {"n": {"isEnabled": False}}, "destroy": ["singleton"]}, "v3"]],
-    )
-    assert status == 200
-    vargs = body["methodResponses"][0][1]
-    assert "singleton" in (vargs.get("updated") or {})
-    assert "n" in (vargs.get("notCreated") or {})
-    assert "singleton" in (vargs.get("notDestroyed") or {})
-
-    status, body = env.post(ALL_VR, [["VacationResponse/get", {"ids": None}, "v4"]])
-    assert status == 200
-    vr = body["methodResponses"][0][1]["list"][0]
-    assert vr["isEnabled"] is True
-    assert vr["subject"] == "Away"
-
-    # update unknown id
-    status, body = env.post(ALL_VR, [["VacationResponse/set", {"update": {"nope": {"isEnabled": False}}}, "v5"]])
-    assert status == 200
-    assert "nope" in (body["methodResponses"][0][1].get("notUpdated") or {})
 
     # EmailSubmission/get with ids filter + unknown
     status, body = env.post(ALL_VR, [["EmailSubmission/get", {"ids": ["nope"]}, "s0"]])
@@ -473,7 +452,13 @@ def test_z_identity_vacation_and_submission_set_paths(env):
     # EmailSubmission/set create with invalid payloads (exercises validation paths)
     status, body = env.post(
         ALL_VR,
-        [["EmailSubmission/set", {"create": {"bad1": {}, "bad2": {"emailId": "nope", "identityId": "nope"}}}, "s1"]],
+        [
+            [
+                "EmailSubmission/set",
+                {"create": {"bad1": {}, "bad2": {"emailId": "nope", "identityId": "nope"}}},
+                "s1",
+            ]
+        ],
     )
     assert status == 200
     sargs = body["methodResponses"][0][1]
@@ -505,25 +490,16 @@ def test_z_identity_vacation_and_submission_set_paths(env):
     sub_state = body["methodResponses"][0][1]["state"]
     status, body = env.post(ALL_VR, [["EmailSubmission/changes", {"sinceState": sub_state}, "sc"]])
     assert status == 200
-    status, body = env.post(ALL_VR, [["EmailSubmission/queryChanges", {"sinceQueryState": q["queryState"], "maxChanges": 0}, "qc2"]])
-    assert status == 200
-
-    # VacationResponse/get properties filter
-    status, body = env.post(ALL_VR, [["VacationResponse/get", {"properties": ["id", "isEnabled"]}, "vp"]])
-    assert status == 200
-    vl = body["methodResponses"][0][1]["list"]
-    assert len(vl) == 1
-    assert vl[0]["id"] == "singleton"
-
-    # VacationResponse/set with fromDate/toDate and disable
-    status, body = env.post(ALL_VR, [["VacationResponse/set", {"update": {"singleton": {"isEnabled": False, "fromDate": "2026-01-01T00:00:00Z", "toDate": "2026-01-02T00:00:00Z", "subject": "s", "textBody": "t", "htmlBody": "<p>h</p>"}}}, "vu2"]])
-    assert status == 200
-    status, body = env.post(ALL_VR, [["VacationResponse/get", {}, "vg2"]])
-    assert status == 200
-    vr2 = body["methodResponses"][0][1]["list"][0]
-    assert vr2["subject"] == "s"
-    # clear optional fields
-    status, body = env.post(ALL_VR, [["VacationResponse/set", {"update": {"singleton": {"isEnabled": False, "fromDate": None, "toDate": None, "subject": None, "textBody": None, "htmlBody": None}}}, "vu3"]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "EmailSubmission/queryChanges",
+                {"sinceQueryState": q["queryState"], "maxChanges": 0},
+                "qc2",
+            ]
+        ],
+    )
     assert status == 200
 
     # Identity/get ids=None
@@ -531,18 +507,22 @@ def test_z_identity_vacation_and_submission_set_paths(env):
     assert status == 200
 
     # filter error branches
-    deep = {"operator":"AND","conditions":[{"text":"x"}]}
+    deep = {"operator": "AND", "conditions": [{"text": "x"}]}
     for _ in range(70):
-        deep = {"operator":"AND","conditions":[deep]}
+        deep = {"operator": "AND", "conditions": [deep]}
     status, body = env.post(ALL_VR, [["Email/query", {"filter": deep}, "fd"]])
     assert status in (200, 400)
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"operator":"NOPE","conditions":[]}}, "fo"]])
+    status, body = env.post(
+        ALL_VR, [["Email/query", {"filter": {"operator": "NOPE", "conditions": []}}, "fo"]]
+    )
     assert status == 200
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"operator":"AND"}}, "fm"]])
+    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"operator": "AND"}}, "fm"]])
     assert status == 200
     status, body = env.post(ALL_VR, [["Email/query", {"filter": {"minSize": "bad"}}, "ft"]])
     assert status == 200
-    status, body = env.post(ALL_VR, [["Mailbox/query", {"filter": {"operator":"NOPE","conditions":[]}}, "mo"]])
+    status, body = env.post(
+        ALL_VR, [["Mailbox/query", {"filter": {"operator": "NOPE", "conditions": []}}, "mo"]]
+    )
     assert status == 200
     status, body = env.post(ALL_VR, [["Mailbox/query", {"filter": deep}, "md"]])
     assert status in (200, 400)
@@ -561,21 +541,29 @@ def test_z_json_limits_and_more_filter_errors(env):
     assert status == 200
     status, body = env.post(ALL_VR, [["Email/query", {"filter": {"hasKeyword": 5}}, "t2"]])
     assert status == 200
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"allInThreadHaveKeyword": 5}}, "t3"]])
+    status, body = env.post(
+        ALL_VR, [["Email/query", {"filter": {"allInThreadHaveKeyword": 5}}, "t3"]]
+    )
     assert status == 200
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"someInThreadHaveKeyword": 5}}, "t4"]])
+    status, body = env.post(
+        ALL_VR, [["Email/query", {"filter": {"someInThreadHaveKeyword": 5}}, "t4"]]
+    )
     assert status == 200
     status, body = env.post(ALL_VR, [["Email/query", {"filter": {"header": 5}}, "t5"]])
     assert status == 200
     status, body = env.post(ALL_VR, [["Email/query", {"filter": {"header": ["x"]}}, "t6"]])
     assert status == 200
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"header": ["x", "y", "z"]}}, "t7"]])
+    status, body = env.post(
+        ALL_VR, [["Email/query", {"filter": {"header": ["x", "y", "z"]}}, "t7"]]
+    )
     assert status == 200
     status, body = env.post(ALL_VR, [["Email/query", {"filter": {"notKeyword": 1}}, "t8"]])
     assert status == 200
     status, body = env.post(ALL_VR, [["Email/query", {"filter": {"minSize": -1}}, "t9"]])
     assert status == 200
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"operator":"AND","conditions":{}}}, "t10"]])
+    status, body = env.post(
+        ALL_VR, [["Email/query", {"filter": {"operator": "AND", "conditions": {}}}, "t10"]]
+    )
     assert status == 200
 
     # mailbox filter errors
@@ -591,18 +579,59 @@ def test_z_json_limits_and_more_filter_errors(env):
     assert status == 200
 
     # SearchSnippet/get invalid
-    status, body = env.post(ALL_VR, [["SearchSnippet/get", {"filter": {"text": "hi"}, "emailIds": []}, "ss1"]])
+    status, body = env.post(
+        ALL_VR, [["SearchSnippet/get", {"filter": {"text": "hi"}, "emailIds": []}, "ss1"]]
+    )
     assert status == 200
     status, body = env.post(ALL_VR, [["SearchSnippet/get", {"emailIds": ["e1"]}, "ss2"]])
     assert status == 200
 
     # Mailbox/query sort to exercise comparator branches
-    status, body = env.post(ALL_VR, [["Mailbox/query", {"sort":[{"property":"name","isAscending":True},{"property":"sortOrder","isAscending":False}], "limit": 10}, "mq1"]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "Mailbox/query",
+                {
+                    "sort": [
+                        {"property": "name", "isAscending": True},
+                        {"property": "sortOrder", "isAscending": False},
+                    ],
+                    "limit": 10,
+                },
+                "mq1",
+            ]
+        ],
+    )
     assert status == 200
-    status, body = env.post(ALL_VR, [["Mailbox/query", {"sort":[{"property":"sortOrder","isAscending":True},{"property":"name","isAscending":False}], "limit": 10}, "mq2"]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "Mailbox/query",
+                {
+                    "sort": [
+                        {"property": "sortOrder", "isAscending": True},
+                        {"property": "name", "isAscending": False},
+                    ],
+                    "limit": 10,
+                },
+                "mq2",
+            ]
+        ],
+    )
     assert status == 200
     # Email/query with sort
-    status, body = env.post(ALL_VR, [["Email/query", {"sort":[{"property":"receivedAt","isAscending":False}], "limit": 5}, "eq1"]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "Email/query",
+                {"sort": [{"property": "receivedAt", "isAscending": False}], "limit": 5},
+                "eq1",
+            ]
+        ],
+    )
     assert status == 200
 
 
@@ -613,52 +642,79 @@ def test_z_email_create_rich_and_mailbox_sort(env):
     inbox = [x for x in mlist if x.get("role") == "inbox"][0]["id"]
 
     # rich create exercising body builder
-    status, body = env.post(ALL_VR, [[
-        "Email/set",
-        {"create": {
-            "rich": {
-                "mailboxIds": {inbox: True},
-                "from": [{"name": "Alice", "email": "alice@example.invalid"}],
-                "to": [{"name": "Bob", "email": "bob@example.invalid"}],
-                "cc": [{"email": "cc@example.invalid"}],
-                "replyTo": [{"email": "reply@example.invalid"}],
-                "subject": "Rich Coverage",
-                "keywords": {"$seen": True, "$flagged": True},
-                "receivedAt": "2026-01-01T00:00:00Z",
-                "bodyValues": {
-                    "t1": {"value": "hello text", "isTruncated": False},
-                    "h1": {"value": "<p>hello</p>", "isTruncated": False},
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "Email/set",
+                {
+                    "create": {
+                        "rich": {
+                            "mailboxIds": {inbox: True},
+                            "from": [{"name": "Alice", "email": "alice@example.invalid"}],
+                            "to": [{"name": "Bob", "email": "bob@example.invalid"}],
+                            "cc": [{"email": "cc@example.invalid"}],
+                            "replyTo": [{"email": "reply@example.invalid"}],
+                            "subject": "Rich Coverage",
+                            "keywords": {"$seen": True, "$flagged": True},
+                            "receivedAt": "2026-01-01T00:00:00Z",
+                            "bodyValues": {
+                                "t1": {"value": "hello text", "isTruncated": False},
+                                "h1": {"value": "<p>hello</p>", "isTruncated": False},
+                            },
+                            "textBody": [{"partId": "t1", "type": "text/plain"}],
+                            "htmlBody": [{"partId": "h1", "type": "text/html"}],
+                            "bodyStructure": {
+                                "type": "multipart/alternative",
+                                "subParts": [
+                                    {"partId": "t1", "type": "text/plain"},
+                                    {"partId": "h1", "type": "text/html"},
+                                ],
+                            },
+                        }
+                    }
                 },
-                "textBody": [{"partId": "t1", "type": "text/plain"}],
-                "htmlBody": [{"partId": "h1", "type": "text/html"}],
-                "bodyStructure": {"type": "multipart/alternative", "subParts": [
-                    {"partId": "t1", "type": "text/plain"},
-                    {"partId": "h1", "type": "text/html"},
-                ]},
-            }
-        }}, "c"
-    ]])
+                "c",
+            ]
+        ],
+    )
     assert status == 200
     mr = body["methodResponses"][0][1]
     # ensure it actually created (for coverage)
     assert "rich" in (mr.get("created") or {}), mr
 
     # create with attachment reference (will fail blob lookup but exercises code)
-    status, body = env.post(ALL_VR, [[
-        "Email/set",
-        {"create": {
-            "att": {
-                "mailboxIds": {inbox: True},
-                "subject": "Att",
-                "bodyValues": {"t1": {"value": "hi"}},
-                "textBody": [{"partId": "t1"}],
-                "bodyStructure": {"type": "multipart/mixed", "subParts": [
-                    {"partId": "t1", "type": "text/plain"},
-                    {"type": "text/plain", "blobId": "nope", "name": "x.txt", "disposition": "attachment"},
-                ]},
-            }
-        }}, "c2"
-    ]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "Email/set",
+                {
+                    "create": {
+                        "att": {
+                            "mailboxIds": {inbox: True},
+                            "subject": "Att",
+                            "bodyValues": {"t1": {"value": "hi"}},
+                            "textBody": [{"partId": "t1"}],
+                            "bodyStructure": {
+                                "type": "multipart/mixed",
+                                "subParts": [
+                                    {"partId": "t1", "type": "text/plain"},
+                                    {
+                                        "type": "text/plain",
+                                        "blobId": "nope",
+                                        "name": "x.txt",
+                                        "disposition": "attachment",
+                                    },
+                                ],
+                            },
+                        }
+                    }
+                },
+                "c2",
+            ]
+        ],
+    )
     assert status == 200
 
 
@@ -669,27 +725,46 @@ def test_z_email_create_with_blob_attachment(env):
     account_id = _account_id(env)
 
     # upload a blob
-    st, headers, text = http_request(PORT, f"/jmap/upload/{account_id}/", USER, PASSWORD, b"hello-attachment")
+    st, headers, text = http_request(
+        PORT, f"/jmap/upload/{account_id}/", USER, PASSWORD, b"hello-attachment"
+    )
     assert st == 201
     blob_id = json.loads(text)["blobId"]
 
     # create email with real attachment
-    status, body = env.post(ALL_VR, [[
-        "Email/set",
-        {"create": {
-            "att2": {
-                "mailboxIds": {inbox: True},
-                "from": [{"name": "Alice", "email": "alice@example.invalid"}],
-                "to": [{"email": "bob@example.invalid"}],
-                "subject": "With attachment",
-                "bodyValues": {"t1": {"value": "body"}},
-                "bodyStructure": {"type": "multipart/mixed", "subParts": [
-                    {"partId": "t1", "type": "text/plain"},
-                    {"type": "application/octet-stream", "blobId": blob_id, "name": "a.bin", "disposition": "attachment", "cid": "cid1"},
-                ]},
-            }
-        }}, "c3"
-    ]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "Email/set",
+                {
+                    "create": {
+                        "att2": {
+                            "mailboxIds": {inbox: True},
+                            "from": [{"name": "Alice", "email": "alice@example.invalid"}],
+                            "to": [{"email": "bob@example.invalid"}],
+                            "subject": "With attachment",
+                            "bodyValues": {"t1": {"value": "body"}},
+                            "bodyStructure": {
+                                "type": "multipart/mixed",
+                                "subParts": [
+                                    {"partId": "t1", "type": "text/plain"},
+                                    {
+                                        "type": "application/octet-stream",
+                                        "blobId": blob_id,
+                                        "name": "a.bin",
+                                        "disposition": "attachment",
+                                        "cid": "cid1",
+                                    },
+                                ],
+                            },
+                        }
+                    }
+                },
+                "c3",
+            ]
+        ],
+    )
     assert status == 200
 
 
@@ -703,22 +778,28 @@ def test_z_submission_create_success_paths(env):
     if not ids:
         return
     email_id = ids[0]
-    status, body = env.post(ALL_VR, [[
-        "EmailSubmission/set",
-        {
-            "create": {
-                "sub1": {
-                    "emailId": email_id,
-                    "identityId": identity_id,
-                    "envelope": {"mailFrom": "alice@example.invalid", "rcptTo": ["bob@example.invalid"]},
-                }
-            },
-            "onSuccessUpdateEmail": {
-                "#sub1": {"keywords/$submitted": True}
-            }
-        },
-        "s"
-    ]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "EmailSubmission/set",
+                {
+                    "create": {
+                        "sub1": {
+                            "emailId": email_id,
+                            "identityId": identity_id,
+                            "envelope": {
+                                "mailFrom": "alice@example.invalid",
+                                "rcptTo": ["bob@example.invalid"],
+                            },
+                        }
+                    },
+                    "onSuccessUpdateEmail": {"#sub1": {"keywords/$submitted": True}},
+                },
+                "s",
+            ]
+        ],
+    )
     assert status == 200
     # may be created or notCreated depending on sink; exercise path either way
     _ = body["methodResponses"][0][1]
@@ -731,24 +812,29 @@ def test_z_searchsnippet_and_filter_eval_paths(env):
     if len(ids) == 0:
         return
     # SearchSnippet/get with real ids and matching filter
-    status, body = env.post(ALL_VR, [["SearchSnippet/get", {
-        "filter": {"text": "fixture"},
-        "emailIds": ids[:3]
-    }, "s1"]])
+    status, body = env.post(
+        ALL_VR, [["SearchSnippet/get", {"filter": {"text": "fixture"}, "emailIds": ids[:3]}, "s1"]]
+    )
     assert status == 200
     r = body["methodResponses"][0][1]
     assert "list" in r
     # non-matching
-    status, body = env.post(ALL_VR, [["SearchSnippet/get", {
-        "filter": {"subject": "zzzz-no-match-zzzz"},
-        "emailIds": ids[:2]
-    }, "s2"]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "SearchSnippet/get",
+                {"filter": {"subject": "zzzz-no-match-zzzz"}, "emailIds": ids[:2]},
+                "s2",
+            ]
+        ],
+    )
     assert status == 200
     # with notFound id mixed in
-    status, body = env.post(ALL_VR, [["SearchSnippet/get", {
-        "filter": {"text": "a"},
-        "emailIds": ids[:1] + ["nope"]
-    }, "s3"]])
+    status, body = env.post(
+        ALL_VR,
+        [["SearchSnippet/get", {"filter": {"text": "a"}, "emailIds": ids[:1] + ["nope"]}, "s3"]],
+    )
     assert status == 200
     r = body["methodResponses"][0][1]
     assert "nope" in r.get("notFound", [])
@@ -757,7 +843,11 @@ def test_z_searchsnippet_and_filter_eval_paths(env):
 def test_z_json_limits_and_blob_errors(env):
     # oversized member name / string / item count to hit json.c limit branches
     long_key = "k" * 2000
-    payload = '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"' + long_key + '":1},"c1"]]}'
+    payload = (
+        '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"'
+        + long_key
+        + '":1},"c1"]]}'
+    )
     try:
         st, _, _ = http_request(PORT, "/jmap/", USER, PASSWORD, payload)
     except OSError:
@@ -765,7 +855,11 @@ def test_z_json_limits_and_blob_errors(env):
     else:
         assert st in (200, 400, 413)
     long_str = "v" * 200000
-    payload = '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"x":"' + long_str + '"},"c1"]]}'
+    payload = (
+        '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"x":"'
+        + long_str
+        + '"},"c1"]]}'
+    )
     try:
         st, _, _ = http_request(PORT, "/jmap/", USER, PASSWORD, payload)
     except OSError:
@@ -773,7 +867,11 @@ def test_z_json_limits_and_blob_errors(env):
     else:
         assert st in (200, 400, 413)
     many = ",".join(["1"] * 5000)
-    payload = '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"x":[' + many + ']},"c1"]]}'
+    payload = (
+        '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"x":['
+        + many
+        + ']},"c1"]]}'
+    )
     try:
         st, _, _ = http_request(PORT, "/jmap/", USER, PASSWORD, payload)
     except OSError:
@@ -790,20 +888,27 @@ def test_z_json_limits_and_blob_errors(env):
     st, _, text = http_request(PORT, f"/jmap/upload/{account_id}/", USER, PASSWORD, b"")
     assert st in (200, 201, 400, 413)
 
+
 def test_z_filter_inmailboxotherthan_parent(env):
     # create child mailbox
     status, body = env.post(ALL_VR, [["Mailbox/get", {}, "m"]])
     inbox = [x for x in body["methodResponses"][0][1]["list"] if x.get("role") == "inbox"][0]["id"]
-    status, body = env.post(ALL_VR, [["Mailbox/set", {"create": {"c1": {"name": "ZCovChild", "parentId": inbox}}}, "c"]])
+    status, body = env.post(
+        ALL_VR, [["Mailbox/set", {"create": {"c1": {"name": "ZCovChild", "parentId": inbox}}}, "c"]]
+    )
     assert status == 200
     created = body["methodResponses"][0][1].get("created") or {}
     if "c1" not in created:
         return
     child_id = created["c1"]["id"]
     # exercise inMailboxOtherThan (hits parent checks)
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"inMailboxOtherThan": child_id}}, "q1"]])
+    status, body = env.post(
+        ALL_VR, [["Email/query", {"filter": {"inMailboxOtherThan": child_id}}, "q1"]]
+    )
     assert status == 200
-    status, body = env.post(ALL_VR, [["Email/query", {"filter": {"inMailboxOtherThan": inbox}}, "q2"]])
+    status, body = env.post(
+        ALL_VR, [["Email/query", {"filter": {"inMailboxOtherThan": inbox}}, "q2"]]
+    )
     assert status == 200
     status, body = env.post(ALL_VR, [["Email/query", {"filter": {"inMailbox": child_id}}, "q3"]])
     assert status == 200
@@ -819,17 +924,25 @@ def test_z_filter_inmailboxotherthan_parent(env):
 def test_z_email_create_simple_bodystructure(env):
     status, body = env.post(ALL_VR, [["Mailbox/get", {}, "m"]])
     inbox = [x for x in body["methodResponses"][0][1]["list"] if x.get("role") == "inbox"][0]["id"]
-    status, body = env.post(ALL_VR, [[
-        "Email/set",
-        {"create": {
-            "simple": {
-                "mailboxIds": {inbox: True},
-                "from": "alice@example.invalid",
-                "to": "bob@example.invalid",
-                "subject": "Simple",
-                "bodyValues": {"t1": {"value": "plain body"}},
-                "bodyStructure": {"type": "text/plain", "partId": "t1"},
-            }
-        }}, "c"
-    ]])
+    status, body = env.post(
+        ALL_VR,
+        [
+            [
+                "Email/set",
+                {
+                    "create": {
+                        "simple": {
+                            "mailboxIds": {inbox: True},
+                            "from": "alice@example.invalid",
+                            "to": "bob@example.invalid",
+                            "subject": "Simple",
+                            "bodyValues": {"t1": {"value": "plain body"}},
+                            "bodyStructure": {"type": "text/plain", "partId": "t1"},
+                        }
+                    }
+                },
+                "c",
+            ]
+        ],
+    )
     assert status == 200
