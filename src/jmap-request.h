@@ -17,6 +17,7 @@
 #define JMAP_CORE_CAPABILITY "urn:ietf:params:jmap:core"
 #define JMAP_MAIL_CAPABILITY "urn:ietf:params:jmap:mail"
 #define JMAP_SUBMISSION_CAPABILITY "urn:ietf:params:jmap:submission"
+#define JMAP_VACATION_CAPABILITY "urn:ietf:params:jmap:vacationresponse"
 
 #define JMAP_MAX_CALL_ID_LEN 64U
 #define JMAP_MAX_CREATION_ID_LEN 64U

@@ -447,6 +447,20 @@ int main(void)
 			return 1;
 		}
 	}
+	/* More error/edge branches for coverage. */
+	{
+		/* deep nesting */
+		string_t *deep = t_str_new(2048);
+		for (unsigned int i = 0; i < 70; i++)
+			str_append(deep, "{\"operator\":\"AND\",\"conditions\":[");
+		str_append(deep, "{}");
+		for (unsigned int i = 0; i < 70; i++)
+			str_append(deep, "]}");
+		if (parse_filter(pool, str_c(deep), &root)) {
+			fprintf(stderr, "deep filter should fail\n");
+			return 1;
+		}
+	}
 	/* Malformed RFC 8621 shorthand filters fail closed. */
 	{
 		static const char *const bad[] = {
@@ -460,6 +474,14 @@ int main(void)
 			"{\"before\":\"not-a-date\"}",
 			"{\"inMailboxOtherThan\":[7]}",
 			"{\"unknownKey\":\"x\"}",
+			"{\"operator\":\"XOR\",\"conditions\":[]}",
+			"{\"operator\":\"AND\",\"conditions\":\"nope\"}",
+			"{\"operator\":\"NOT\",\"conditions\":[{},{}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"minSize\":\"bad\"}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"header\":[\"X\"]}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"before\":\"nope\"}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"inMailbox\":5}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"text\":5}]}",
 			NULL
 		};
 		for (unsigned int i = 0; bad[i] != NULL; i++) {

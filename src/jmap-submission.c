@@ -16,6 +16,7 @@
 #include "jmap-request.h"
 #include "jmap-state.h"
 #include "jmap-submission.h"
+#include "jmap-mailbox.h"
 #include "message-address.h"
 #include <stdio.h>
 #include "jmap-write-methods.h"
@@ -370,6 +371,278 @@ static struct json_tree *jmap_submission_serialize(
 	(void)json_tree_node_add_string(root, "status", rec->status);
 	(void)json_tree_node_add_string(root, "undoStatus", "final");
 	return tree;
+}
+
+/* VacationResponse persistence helpers. */
+static const char *jmap_vacation_file(const char *state_dir,
+					const char *account_id)
+{
+	return t_strconcat(state_dir, "/jmap-vacation-",
+			   jmap_state_account_hash(account_id), NULL);
+}
+
+static void jmap_vacation_load(const char *state_dir, const char *account_id,
+			      bool *enabled_r, char **from_r, char **to_r,
+			      char **subject_r, char **text_r, char **html_r)
+{
+	FILE *f;
+	char line[4096];
+
+	*enabled_r = FALSE;
+	*from_r = NULL;
+	*to_r = NULL;
+	*subject_r = NULL;
+	*text_r = NULL;
+	*html_r = NULL;
+	if (state_dir == NULL || account_id == NULL)
+		return;
+	f = fopen(jmap_vacation_file(state_dir, account_id), "r");
+	if (f == NULL)
+		return;
+	while (fgets(line, sizeof(line), f) != NULL) {
+		char *eq = strchr(line, '=');
+		char *nl;
+		if (eq == NULL)
+			continue;
+		*eq = '\0';
+		eq++;
+		nl = strchr(eq, '\n');
+		if (nl != NULL)
+			*nl = '\0';
+		if (strcmp(line, "isEnabled") == 0)
+			*enabled_r = (strcmp(eq, "true") == 0);
+		else if (strcmp(line, "fromDate") == 0 && eq[0] != '\0')
+			*from_r = p_strdup(pool_datastack_create(), eq);
+		else if (strcmp(line, "toDate") == 0 && eq[0] != '\0')
+			*to_r = p_strdup(pool_datastack_create(), eq);
+		else if (strcmp(line, "subject") == 0 && eq[0] != '\0')
+			*subject_r = p_strdup(pool_datastack_create(), eq);
+		else if (strcmp(line, "textBody") == 0 && eq[0] != '\0')
+			*text_r = p_strdup(pool_datastack_create(), eq);
+		else if (strcmp(line, "htmlBody") == 0 && eq[0] != '\0')
+			*html_r = p_strdup(pool_datastack_create(), eq);
+	}
+	(void)fclose(f);
+}
+
+static void jmap_vacation_save(const char *state_dir, const char *account_id,
+			      bool enabled, const char *from, const char *to,
+			      const char *subject, const char *text,
+			      const char *html)
+{
+	FILE *f;
+
+	if (state_dir == NULL || account_id == NULL)
+		return;
+	f = fopen(jmap_vacation_file(state_dir, account_id), "w");
+	if (f == NULL)
+		return;
+	fprintf(f, "isEnabled=%s\n", enabled ? "true" : "false");
+	fprintf(f, "fromDate=%s\n", from == NULL ? "" : from);
+	fprintf(f, "toDate=%s\n", to == NULL ? "" : to);
+	fprintf(f, "subject=%s\n", subject == NULL ? "" : subject);
+	fprintf(f, "textBody=%s\n", text == NULL ? "" : text);
+	fprintf(f, "htmlBody=%s\n", html == NULL ? "" : html);
+	(void)fclose(f);
+}
+
+void jmap_vacation_get_handler(const struct jmap_dispatch_ctx *ctx,
+	const struct json_tree_node *args,
+	struct json_tree_node *response_args,
+	struct json_tree *tree ATTR_UNUSED,
+	struct json_tree_node *created_ids ATTR_UNUSED,
+	struct json_tree_node *method_responses ATTR_UNUSED,
+	const char *call_id ATTR_UNUSED)
+{
+	const struct json_tree_node *ids_node = jmap_json_member(args, "ids");
+	bool ids_all = ids_node == NULL || json_tree_node_is_null(ids_node);
+	bool enabled = FALSE;
+	char *from = NULL, *to = NULL, *subject = NULL, *text = NULL, *html = NULL;
+	struct json_tree_node *list, *not_found;
+
+	jmap_vacation_load(ctx->state_dir, ctx->account_id, &enabled, &from, &to,
+			   &subject, &text, &html);
+	list = json_tree_node_add_array(response_args, "list");
+	not_found = json_tree_node_add_array(response_args, "notFound");
+	if (!ids_all && json_tree_node_is_array(ids_node)) {
+		struct json_tree_node *c;
+		for (c = json_tree_node_get_child(ids_node); c != NULL;
+		     c = json_tree_node_get_next(c)) {
+			const char *rid = jmap_json_str(c);
+			if (rid == NULL)
+				continue;
+			if (strcmp(rid, "singleton") == 0) {
+				struct json_tree_node *obj =
+					json_tree_node_add_object(list, NULL);
+				(void)json_tree_node_add_string(obj, "id", "singleton");
+				(void)json_tree_node_add_boolean(obj, "isEnabled", enabled);
+				if (from == NULL || from[0] == '\0')
+					(void)json_tree_node_add_null(obj, "fromDate");
+				else
+					(void)json_tree_node_add_string(obj, "fromDate", from);
+				if (to == NULL || to[0] == '\0')
+					(void)json_tree_node_add_null(obj, "toDate");
+				else
+					(void)json_tree_node_add_string(obj, "toDate", to);
+				if (subject == NULL || subject[0] == '\0')
+					(void)json_tree_node_add_null(obj, "subject");
+				else
+					(void)json_tree_node_add_string(obj, "subject", subject);
+				if (text == NULL || text[0] == '\0')
+					(void)json_tree_node_add_null(obj, "textBody");
+				else
+					(void)json_tree_node_add_string(obj, "textBody", text);
+				if (html == NULL || html[0] == '\0')
+					(void)json_tree_node_add_null(obj, "htmlBody");
+				else
+					(void)json_tree_node_add_string(obj, "htmlBody", html);
+			} else {
+				(void)json_tree_node_add_string(not_found, NULL, rid);
+			}
+		}
+	} else {
+		struct json_tree_node *obj = json_tree_node_add_object(list, NULL);
+		(void)json_tree_node_add_string(obj, "id", "singleton");
+		(void)json_tree_node_add_boolean(obj, "isEnabled", enabled);
+		if (from == NULL || from[0] == '\0')
+			(void)json_tree_node_add_null(obj, "fromDate");
+		else
+			(void)json_tree_node_add_string(obj, "fromDate", from);
+		if (to == NULL || to[0] == '\0')
+			(void)json_tree_node_add_null(obj, "toDate");
+		else
+			(void)json_tree_node_add_string(obj, "toDate", to);
+		if (subject == NULL || subject[0] == '\0')
+			(void)json_tree_node_add_null(obj, "subject");
+		else
+			(void)json_tree_node_add_string(obj, "subject", subject);
+		if (text == NULL || text[0] == '\0')
+			(void)json_tree_node_add_null(obj, "textBody");
+		else
+			(void)json_tree_node_add_string(obj, "textBody", text);
+		if (html == NULL || html[0] == '\0')
+			(void)json_tree_node_add_null(obj, "htmlBody");
+		else
+			(void)json_tree_node_add_string(obj, "htmlBody", html);
+	}
+	(void)json_tree_node_add_string(response_args, "state", "singleton");
+}
+
+void jmap_vacation_set_handler(const struct jmap_dispatch_ctx *ctx,
+	const struct json_tree_node *args,
+	struct json_tree_node *response_args,
+	struct json_tree *tree ATTR_UNUSED,
+	struct json_tree_node *created_ids ATTR_UNUSED,
+	struct json_tree_node *method_responses ATTR_UNUSED,
+	const char *call_id ATTR_UNUSED)
+{
+	const struct json_tree_node *node = jmap_json_member(args, "update");
+	struct json_tree_node *updated = json_tree_node_add_array(
+		response_args, "updated");
+	struct json_tree_node *not_updated = json_tree_node_add_object(
+		response_args, "notUpdated");
+	struct json_tree_node *not_created = json_tree_node_add_object(
+		response_args, "notCreated");
+	struct json_tree_node *not_destroyed = json_tree_node_add_object(
+		response_args, "notDestroyed");
+	bool enabled = FALSE;
+	char *from = NULL, *to = NULL, *subject = NULL, *text = NULL, *html = NULL;
+
+	jmap_vacation_load(ctx->state_dir, ctx->account_id, &enabled, &from, &to,
+			   &subject, &text, &html);
+	if (node != NULL && json_tree_node_is_object(node)) {
+		struct json_tree_node *child;
+		for (child = json_tree_node_get_child(node); child != NULL;
+		     child = json_tree_node_get_next(child)) {
+			const char *iid = json_tree_node_get_name(child);
+			if (iid == NULL || strcmp(iid, "singleton") != 0) {
+				jmap_add_object_error(not_updated, iid == NULL ? "" : iid,
+					JMAP_ERROR_NOT_FOUND, "Unknown identity");
+				continue;
+			}
+			{
+				const struct json_tree_node *v;
+				v = jmap_json_member(child, "isEnabled");
+				if (v != NULL && json_tree_node_is_boolean(v))
+					enabled = json_tree_node_is_true(v);
+				v = jmap_json_member(child, "fromDate");
+				if (v != NULL) {
+					if (json_tree_node_is_null(v))
+						from = NULL;
+					else {
+						const char *s = jmap_json_str(v);
+						if (s != NULL) from = p_strdup(pool_datastack_create(), s);
+					}
+				}
+				v = jmap_json_member(child, "toDate");
+				if (v != NULL) {
+					if (json_tree_node_is_null(v))
+						to = NULL;
+					else {
+						const char *s = jmap_json_str(v);
+						if (s != NULL) to = p_strdup(pool_datastack_create(), s);
+					}
+				}
+				v = jmap_json_member(child, "subject");
+				if (v != NULL) {
+					if (json_tree_node_is_null(v))
+						subject = NULL;
+					else {
+						const char *s = jmap_json_str(v);
+						if (s != NULL) subject = p_strdup(pool_datastack_create(), s);
+					}
+				}
+				v = jmap_json_member(child, "textBody");
+				if (v != NULL) {
+					if (json_tree_node_is_null(v))
+						text = NULL;
+					else {
+						const char *s = jmap_json_str(v);
+						if (s != NULL) text = p_strdup(pool_datastack_create(), s);
+					}
+				}
+				v = jmap_json_member(child, "htmlBody");
+				if (v != NULL) {
+					if (json_tree_node_is_null(v))
+						html = NULL;
+					else {
+						const char *s = jmap_json_str(v);
+						if (s != NULL) html = p_strdup(pool_datastack_create(), s);
+					}
+				}
+			}
+			jmap_vacation_save(ctx->state_dir, ctx->account_id, enabled,
+				from, to, subject, text, html);
+			(void)json_tree_node_add_string(updated, NULL, "singleton");
+		}
+	}
+	if (jmap_json_member(args, "create") != NULL) {
+		struct json_tree_node *c = jmap_json_member(args, "create");
+		if (c != NULL && json_tree_node_is_object(c)) {
+			struct json_tree_node *ch;
+			for (ch = json_tree_node_get_child(c); ch != NULL;
+			     ch = json_tree_node_get_next(ch)) {
+				jmap_add_object_error(not_created,
+					json_tree_node_get_name(ch),
+					JMAP_ERROR_SINGLETON, "Cannot create");
+			}
+		}
+	}
+	if (jmap_json_member(args, "destroy") != NULL) {
+		struct json_tree_node *d = jmap_json_member(args, "destroy");
+		if (d != NULL && json_tree_node_is_array(d)) {
+			struct json_tree_node *ch;
+			for (ch = json_tree_node_get_child(d); ch != NULL;
+			     ch = json_tree_node_get_next(ch)) {
+				const char *did = jmap_json_str(ch);
+				jmap_add_object_error(not_destroyed,
+					did == NULL ? "" : did,
+					JMAP_ERROR_SINGLETON, "Cannot destroy");
+			}
+		}
+	}
+	(void)json_tree_node_add_string(response_args, "oldState", "singleton");
+	(void)json_tree_node_add_string(response_args, "newState", "singleton");
 }
 
 /* Minimal SMTP client for the container-local mock sink only. */
@@ -992,7 +1265,7 @@ void jmap_submission_set_handler(const struct jmap_dispatch_ctx *ctx,
 				char *mail_from = NULL;
 				struct json_tree_node *env_node, *rcpt_arr;
 
-				if (jmap_find_email(ctx->mail_user,
+				if (email_id != NULL && jmap_find_email(ctx->mail_user,
 						    pool_datastack_create(),
 						    email_id, &vname, &uid) &&
 				    jmap_blob_read_email(ctx->mail_user, vname, uid,

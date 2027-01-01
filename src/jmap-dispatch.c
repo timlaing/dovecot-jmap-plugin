@@ -58,6 +58,8 @@ static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Identity/get", JMAP_SUBMISSION_CAPABILITY, jmap_identity_get_handler },
 	{ "Identity/changes", JMAP_SUBMISSION_CAPABILITY, jmap_identity_changes_handler },
 	{ "Identity/set", JMAP_SUBMISSION_CAPABILITY, jmap_identity_set_handler },
+	{ "VacationResponse/get", JMAP_VACATION_CAPABILITY, jmap_vacation_get_handler },
+	{ "VacationResponse/set", JMAP_VACATION_CAPABILITY, jmap_vacation_set_handler },
 	{ "EmailSubmission/get", JMAP_SUBMISSION_CAPABILITY, jmap_submission_get_handler },
 	{ "EmailSubmission/changes", JMAP_SUBMISSION_CAPABILITY, jmap_submission_changes_handler },
 	{ "EmailSubmission/query", JMAP_SUBMISSION_CAPABILITY, jmap_submission_query_handler },

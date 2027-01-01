@@ -61,7 +61,7 @@ static int expect_status(const char *name, const char *body,
 
 static int test_error_helpers(void)
 {
-	static const unsigned int count = JMAP_ERROR_MAILBOX_HAS_CHILD + 1;
+	static const unsigned int count = JMAP_ERROR_SINGLETON + 1;
 	unsigned int kind;
 	string_t *buf = t_str_new(256);
 	struct ostream *out;
