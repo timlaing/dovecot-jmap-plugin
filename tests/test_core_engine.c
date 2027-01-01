@@ -10,9 +10,188 @@
 #include "jmap-errors.h"
 #include "jmap-json.h"
 #include "jmap-request.h"
+#include "jmap-submission.h"
+#include "jmap-state.h"
 
 #include <stdio.h>
+#include <signal.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <unistd.h>
+
+static const char *vacation_response(const struct jmap_dispatch_ctx *ctx,
+				    jmap_method_handler_t handler, const char *input)
+{
+	struct json_tree *args = NULL, *response;
+	struct json_tree_node *root;
+	const char *result;
+
+	if (!jmap_json_parse(input, strlen(input), &args, NULL))
+		return "";
+	if (!json_tree_create_object(&root)) {
+		json_tree_unref(&args);
+		return "";
+	}
+	response = json_tree_node_get_tree(root);
+	handler(ctx, json_tree_get_root(args), root, response, NULL, NULL, "v");
+	result = t_strdup(jmap_json_to_text(response));
+	json_tree_unref(&response);
+	json_tree_unref(&args);
+	return result;
+}
+
+static int test_vacation_storage(void)
+{
+	char dir[] = "/tmp/jmap-vacation-test-XXXXXX";
+	struct jmap_dispatch_ctx ctx = { .state_dir = dir, .account_id = "synthetic" };
+	const char *path, *result;
+	int ret = 0;
+
+	if (mkdtemp(dir) == NULL)
+		return 1;
+	path = t_strconcat(dir, "/jmap-vacation-",
+			   jmap_state_account_hash(ctx.account_id), NULL);
+	result = vacation_response(&ctx, jmap_vacation_get_handler, "{}");
+	if (strstr(result, "\"isEnabled\":false") == NULL ||
+	    strstr(result, "\"state\":\"vacation-initial\"") == NULL)
+		ret = 1;
+	result = vacation_response(&ctx, jmap_vacation_set_handler,
+		"{\"ifInState\":\"vacation-initial\",\"update\":{\"singleton\":{}}}");
+	if (strstr(result, "\"oldState\":\"vacation-initial\"") == NULL ||
+	    strstr(result, "\"newState\":\"vacation-initial\"") == NULL ||
+	    strstr(result, "\"updated\":{\"singleton\":null}") == NULL ||
+	    access(path, F_OK) == 0)
+		ret = 1;
+	result = vacation_response(&ctx, jmap_vacation_set_handler,
+		"{\"ifInState\":\"vacation-initial\",\"update\":{\"singleton\":"
+		"{\"isEnabled\":true,\"subject\":\"\",\"textBody\":\"Away\\n"
+		"isEnabled=false\\nBack soon\"},\"other\":{}},"
+		"\"create\":{\"x\":{}},\"destroy\":[\"singleton\"]}");
+	if (strstr(result, "\"updated\":{\"singleton\":null}") == NULL ||
+	    strstr(result, "notFound") == NULL ||
+	    strstr(result, "\"type\":\"singleton\"") == NULL)
+		ret = 1;
+	struct json_tree *set_response = NULL;
+	if (!jmap_json_parse(result, strlen(result), &set_response, NULL)) {
+		ret = 1;
+	} else {
+		const char *state = jmap_json_str(jmap_json_member(
+			json_tree_get_root(set_response), "newState"));
+		if (state == NULL || strcmp(state, "vacation-initial") == 0) {
+			ret = 1;
+		} else {
+			result = vacation_response(&ctx, jmap_vacation_set_handler,
+				t_strdup_printf("{\"ifInState\":\"%s\",\"update\":"
+					"{\"singleton\":{\"isEnabled\":true,\"subject\":\"\","
+					"\"textBody\":\"Away\\nisEnabled=false\\nBack soon\"}}}", state));
+			if (strstr(result, t_strdup_printf("\"oldState\":\"%s\"", state)) == NULL ||
+			    strstr(result, t_strdup_printf("\"newState\":\"%s\"", state)) == NULL ||
+			    strstr(result, "\"updated\":{\"singleton\":null}") == NULL)
+				ret = 1;
+		}
+		json_tree_unref(&set_response);
+	}
+	result = vacation_response(&ctx, jmap_vacation_set_handler,
+		"{\"ifInState\":\"vacation-initial\",\"update\":{\"singleton\":"
+		"{\"isEnabled\":false}}}");
+	if (strstr(result, "stateMismatch") == NULL)
+		ret = 1;
+	result = vacation_response(&ctx, jmap_vacation_get_handler,
+		"{\"ids\":[\"singleton\",\"missing\"]}");
+	if (strstr(result, "\"isEnabled\":true") == NULL ||
+	    strstr(result, "\"subject\":\"\"") == NULL ||
+	    strstr(result, "Away\\nisEnabled=false\\nBack soon") == NULL ||
+	    strstr(result, "\"notFound\":[\"missing\"]") == NULL)
+		ret = 1;
+	result = vacation_response(&ctx, jmap_vacation_get_handler,
+		"{\"ids\":[null,\"missing\"]}");
+	if (strstr(result, "\"list\":[]") == NULL ||
+	    strstr(result, "\"notFound\":[\"missing\"]") == NULL)
+		ret = 1;
+	/* Force a buffered write failure while leaving the old file readable. */
+	struct rlimit original, limited;
+	if (getrlimit(RLIMIT_FSIZE, &original) < 0) {
+		ret = 1;
+	} else {
+		void (*previous)(int) = signal(SIGXFSZ, SIG_IGN);
+		limited = original;
+		limited.rlim_cur = 0;
+		if (previous == SIG_ERR || setrlimit(RLIMIT_FSIZE, &limited) < 0) {
+			ret = 1;
+		} else {
+			result = vacation_response(&ctx, jmap_vacation_set_handler,
+				"{\"update\":{\"singleton\":{\"subject\":\"lost\"}}}");
+			if (setrlimit(RLIMIT_FSIZE, &original) < 0 ||
+			    strstr(result, "\"notUpdated\":{\"singleton\":") == NULL ||
+			    strstr(result, "serverError") == NULL)
+				ret = 1;
+			result = vacation_response(&ctx, jmap_vacation_get_handler, "{}");
+			if (strstr(result, "\"subject\":\"\"") == NULL)
+				ret = 1;
+		}
+		if (previous != SIG_ERR)
+			(void)signal(SIGXFSZ, previous);
+	}
+	ctx.state_dir = t_strconcat(dir, "/missing", NULL);
+	result = vacation_response(&ctx, jmap_vacation_set_handler,
+		"{\"update\":{\"singleton\":{\"isEnabled\":false}}}");
+	if (strstr(result, "serverError") == NULL || strstr(result, "\"updated\"") != NULL)
+		ret = 1;
+	ctx.state_dir = dir;
+	result = vacation_response(&ctx, jmap_vacation_set_handler,
+		"{\"update\":{\"singleton\":{\"textBody\":null}}}");
+	if (strstr(result, "\"updated\":{\"singleton\":null}") == NULL)
+		ret = 1;
+	result = vacation_response(&ctx, jmap_vacation_get_handler, "{}");
+	if (strstr(result, "\"textBody\":null") == NULL)
+		ret = 1;
+	/* Individually valid updates can exceed the stored document's limit. */
+	const char *const large_fields[] = { "textBody", "htmlBody", "subject" };
+	for (unsigned int i = 0; i < N_ELEMENTS(large_fields); i++) {
+		string_t *request = t_str_new(130000);
+		str_printfa(request, "{\"update\":{\"singleton\":{\"%s\":\"", large_fields[i]);
+		for (unsigned int j = 0; j < 22000; j++)
+			str_append(request, "\\u0001");
+		str_append(request, "\"}}}");
+		result = vacation_response(&ctx, jmap_vacation_set_handler, str_c(request));
+		if (i == 0 && strstr(result, "\"updated\":{\"singleton\":null}") == NULL)
+			ret = 1;
+		if (i == 2 && strstr(result, "serverError") == NULL)
+			ret = 1;
+	}
+	/* An oversized on-disk document must be rejected rather than reset. */
+	FILE *oversized = fopen(path, "w");
+	if (oversized == NULL) {
+		ret = 1;
+	} else {
+		for (unsigned int i = 0; i <= JMAP_JSON_MAX_STRING * 8; i++)
+			(void)fputc(' ', oversized);
+		if (fclose(oversized) < 0)
+			ret = 1;
+		result = vacation_response(&ctx, jmap_vacation_get_handler, "{}");
+		if (strstr(result, "serverError") == NULL)
+			ret = 1;
+	}
+	FILE *corrupt = fopen(path, "w");
+	if (corrupt == NULL) {
+		ret = 1;
+	} else {
+		if (fputs("{}", corrupt) == EOF)
+			ret = 1;
+		if (fclose(corrupt) < 0)
+			ret = 1;
+		result = vacation_response(&ctx, jmap_vacation_get_handler, "{}");
+		if (strstr(result, "serverError") == NULL)
+			ret = 1;
+	}
+	(void)unlink(path);
+	(void)unlink(t_strconcat(path, ".lock", NULL));
+	(void)rmdir(dir);
+	if (ret != 0)
+		fprintf(stderr, "Vacation settings persistence or state check failed\n");
+	return ret;
+}
 
 static const char *const capabilities[] = {
 	JMAP_CORE_CAPABILITY,
@@ -61,7 +240,7 @@ static int expect_status(const char *name, const char *body,
 
 static int test_error_helpers(void)
 {
-	static const unsigned int count = JMAP_ERROR_MAILBOX_HAS_CHILD + 1;
+	static const unsigned int count = JMAP_ERROR_SINGLETON + 1;
 	unsigned int kind;
 	string_t *buf = t_str_new(256);
 	struct ostream *out;
@@ -415,6 +594,7 @@ int main(void)
 		ret |= test_error_helpers();
 		ret |= test_reference_paths();
 		ret |= test_rfc8620_conformance();
+		ret |= test_vacation_storage();
 	} T_END;
 	if (ret == 0)
 		printf("RFC 8620 core engine tests OK\n");

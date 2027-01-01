@@ -60,6 +60,7 @@ jmap_server_capabilities(const struct jmap_settings *settings ATTR_UNUSED)
 		JMAP_CORE_CAPABILITY,
 		JMAP_MAIL_CAPABILITY,
 		JMAP_SUBMISSION_CAPABILITY,
+		/* Advertise VacationResponse once delivery supports automatic replies. */
 		NULL
 	};
 	return advertised;
@@ -111,6 +112,7 @@ jmap_session_add_capabilities(struct json_tree_node *parent,
 		sorts = json_tree_node_add_array(submission,
 			"submissionExtensions");
 		(void)sorts;
+
 	} else {
 		/* RFC 8621: server-level Mail and Submission capability objects
 		   are empty; their properties belong to accountCapabilities. */

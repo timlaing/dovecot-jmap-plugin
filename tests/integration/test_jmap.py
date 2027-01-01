@@ -50,6 +50,9 @@ def test_well_known_and_session(env):
     assert account_id.startswith("acc_")
     assert "alice" not in account_id
     assert account_id in session["accounts"]
+    vacation = "urn:ietf:params:jmap:vacationresponse"
+    assert vacation not in session["capabilities"]
+    assert vacation not in session["accounts"][account_id]["accountCapabilities"]
     assert env.root not in text
     status, _, text2 = http_request(18090, "/jmap/session", "alice", "alice-pass")
     assert json.loads(text2)["state"] == session["state"]

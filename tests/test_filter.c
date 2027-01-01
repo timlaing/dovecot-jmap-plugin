@@ -447,6 +447,20 @@ int main(void)
 			return 1;
 		}
 	}
+	/* More error/edge branches for coverage. */
+	{
+		/* deep nesting */
+		string_t *deep = t_str_new(2048);
+		for (unsigned int i = 0; i < 70; i++)
+			str_append(deep, "{\"operator\":\"AND\",\"conditions\":[");
+		str_append(deep, "{}");
+		for (unsigned int i = 0; i < 70; i++)
+			str_append(deep, "]}");
+		if (parse_filter(pool, str_c(deep), &root)) {
+			fprintf(stderr, "deep filter should fail\n");
+			return 1;
+		}
+	}
 	/* Malformed RFC 8621 shorthand filters fail closed. */
 	{
 		static const char *const bad[] = {
@@ -460,6 +474,14 @@ int main(void)
 			"{\"before\":\"not-a-date\"}",
 			"{\"inMailboxOtherThan\":[7]}",
 			"{\"unknownKey\":\"x\"}",
+			"{\"operator\":\"XOR\",\"conditions\":[]}",
+			"{\"operator\":\"AND\",\"conditions\":\"nope\"}",
+			"{\"operator\":\"NOT\",\"conditions\":[{},{}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"minSize\":\"bad\"}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"header\":[\"X\"]}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"before\":\"nope\"}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"inMailbox\":5}]}",
+			"{\"operator\":\"AND\",\"conditions\":[{\"text\":5}]}",
 			NULL
 		};
 		for (unsigned int i = 0; bad[i] != NULL; i++) {
@@ -468,6 +490,34 @@ int main(void)
 					i, bad[i]);
 				return 1;
 			}
+		}
+	}
+	if (!parse_filter(pool, "{\"parentId\":\"mb_parent\"}", &root) ||
+	    jmap_filter_eval_mailbox(root, &mbox)) {
+		fprintf(stderr, "parent filter matched a top-level mailbox\n");
+		return 1;
+	}
+	mbox.parent_id = "mb_parent";
+	if (!jmap_filter_eval_mailbox(root, &mbox)) {
+		fprintf(stderr, "parent filter did not match the child mailbox\n");
+		return 1;
+	}
+	if (!parse_filter(pool,
+		"{\"field\":\"inMailboxOtherThan\",\"operator\":\"eq\",\"value\":\"mb_inbox\"}",
+		&root) || jmap_filter_eval_email(root, &email, NULL)) {
+		fprintf(stderr, "legacy mailbox exclusion matched its excluded mailbox\n");
+		return 1;
+	}
+	{
+		struct json_tree *tree = NULL;
+		struct jmap_filter_context ctx = { .depth = JMAP_FILTER_MAX_DEPTH };
+		if (!jmap_json_parse("{}", 2, &tree, NULL))
+			return 1;
+		bool accepted = jmap_filter_parse(json_tree_get_root(tree), pool, &root, &ctx);
+		json_tree_unref(&tree);
+		if (accepted || ctx.error == NULL) {
+			fprintf(stderr, "filter parser accepted a node past the depth limit\n");
+			return 1;
 		}
 	}
 	pool_unref(&pool);

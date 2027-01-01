@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 COV_BUILD="${COV_BUILD:-build-coverage}"
-MIN_COVERAGE="${MIN_COVERAGE:-83}"
+MIN_COVERAGE="${MIN_COVERAGE:-90}"
 
 cmake -S . -B "$COV_BUILD" -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_FLAGS="--coverage -O0" -DJMAP_GCOV_CHILD=ON >/dev/null
@@ -62,12 +62,15 @@ for path in sorted(glob.glob("jmap-*.c.gcov")):
         parts = line.split(":", 2)
         if len(parts) < 3:
             continue
-        count = parts[0].strip()
+        count = parts[0].strip().rstrip('*')
         if count == "-":
             continue
         total += 1
-        if count.isdigit() and int(count) > 0:
-            hit += 1
+        try:
+            if int(count) > 0:
+                hit += 1
+        except ValueError:
+            pass  # ##### or =====
 pct = 100.0 * hit / total if total else 0.0
 print(f"coverage: {hit}/{total} lines ({pct:.1f}%), floor {minimum:.1f}%")
 sys.exit(0 if pct >= minimum else 1)
