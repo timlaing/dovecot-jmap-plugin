@@ -36,6 +36,7 @@ const char *jmap_error_type(enum jmap_error_kind kind)
 	case JMAP_ERROR_INVALID_PROPERTIES: return "invalidProperties";
 	case JMAP_ERROR_MAILBOX_HAS_CHILD:  return "mailboxHasChild";
 	case JMAP_ERROR_SINGLETON:          return "singleton";
+	case JMAP_ERROR_FROM_ACCOUNT_NOT_FOUND: return "fromAccountNotFound";
 	}
 	return "serverError";
 }
@@ -66,6 +67,7 @@ const char *jmap_error_title(enum jmap_error_kind kind)
 	case JMAP_ERROR_INVALID_PROPERTIES: return "Invalid Properties";
 	case JMAP_ERROR_MAILBOX_HAS_CHILD:  return "Mailbox Has Child";
 	case JMAP_ERROR_SINGLETON:          return "Singleton";
+	case JMAP_ERROR_FROM_ACCOUNT_NOT_FOUND: return "Source Account Not Found";
 	}
 	return "Internal Error";
 }
@@ -95,6 +97,7 @@ unsigned int jmap_error_status(enum jmap_error_kind kind)
 	case JMAP_ERROR_INVALID_PROPERTIES: return 400;
 	case JMAP_ERROR_MAILBOX_HAS_CHILD:  return 400;
 	case JMAP_ERROR_SINGLETON:          return 400;
+	case JMAP_ERROR_FROM_ACCOUNT_NOT_FOUND: return 404;
 	case JMAP_ERROR_SERVER_ERROR:		return 500;
 	}
 	return 500;
