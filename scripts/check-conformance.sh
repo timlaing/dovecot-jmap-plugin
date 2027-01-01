@@ -177,7 +177,7 @@ stop_fixture() {
 # category:minimum-passing-tests
 CATEGORIES=(
   "core:38"
-  "binary:9"
+  "binary:10"
   "mailbox:45"
   "email:144"
   "thread:9"
@@ -198,8 +198,25 @@ for entry in "${CATEGORIES[@]}"; do
     2> "$TMPDIR/stderr-$category.log"
   status=$?
   set -e
-  passed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"]["passed"])' \
-    "$report" 2>/dev/null || echo 0)"
+  if ! passed="$(python3 - "$report" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as report_file:
+    report = json.load(report_file)
+for result in report["results"]:
+    status = result["status"]
+    if status in ("fail", "skip"):
+        reason = " ".join((result.get("error") or "").split())
+        print(f"  {status.upper()} {result['testId']}: {reason}", file=sys.stderr)
+print(report["summary"]["passed"])
+PY
+  )"; then
+    printf 'FAIL conformance %s (missing or invalid suite report)\n' "$category" >&2
+    tail -20 "$TMPDIR/stderr-$category.log" >&2
+    stop_fixture
+    exit 1
+  fi
   printf 'conformance %-15s passed=%s floor=%s exit=%s\n' \
     "$category" "$passed" "$floor" "$status"
   if (( passed < floor )); then

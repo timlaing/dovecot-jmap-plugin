@@ -37,8 +37,30 @@ static void jmap_echo_handler(const struct jmap_dispatch_ctx *ctx ATTR_UNUSED,
 	}
 }
 
+static void jmap_blob_copy_handler(const struct jmap_dispatch_ctx *ctx,
+				  const struct json_tree_node *args,
+				  struct json_tree_node *response_args,
+				  struct json_tree *tree ATTR_UNUSED,
+				  struct json_tree_node *created_ids ATTR_UNUSED,
+				  struct json_tree_node *method_responses ATTR_UNUSED,
+				  const char *call_id)
+{
+	const char *from = jmap_json_str(jmap_json_member(args, "fromAccountId"));
+
+	/* The dispatcher has already authorized the destination account. */
+	if (from == NULL || strcmp(from, ctx->account_id) == 0) {
+		jmap_set_method_error(response_args, JMAP_ERROR_INVALID_ARGUMENTS,
+			"Blob/copy requires a different source account", call_id);
+		return;
+	}
+	/* No other account is accessible until shared-account routing is available. */
+	jmap_set_method_error(response_args, JMAP_ERROR_FROM_ACCOUNT_NOT_FOUND,
+			      "Source account not found", call_id);
+}
+
 static const struct jmap_method_handler jmap_handlers[] = {
 	{ "Core/echo", JMAP_CORE_CAPABILITY, jmap_echo_handler },
+	{ "Blob/copy", JMAP_CORE_CAPABILITY, jmap_blob_copy_handler },
 	{ "Mailbox/get", JMAP_MAIL_CAPABILITY, jmap_mailbox_get_handler },
 	{ "Email/get", JMAP_MAIL_CAPABILITY, jmap_email_get_handler },
 	{ "Mailbox/changes", JMAP_MAIL_CAPABILITY, jmap_mailbox_changes_handler },

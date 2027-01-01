@@ -63,6 +63,32 @@ def test_well_known_and_session(env):
     assert status == 404
 
 
+def test_blob_copy_rejects_same_account_and_inaccessible_accounts(env):
+    status, _, session_text = http_request(18090, "/jmap/session", "alice", "alice-pass")
+    assert status == 200
+    account = json.loads(session_text)["primaryAccounts"][MAIL]
+    status, _, bob_session = http_request(18090, "/jmap/session", "bob", "bob-pass")
+    assert status == 200
+    other = json.loads(bob_session)["primaryAccounts"][MAIL]
+    calls = [
+        [
+            "Blob/copy",
+            {"fromAccountId": source, "accountId": target, "blobIds": ["placeholder"]},
+            str(index),
+        ]
+        for index, (source, target) in enumerate(
+            [(account, account), (other, account), (account, other)]
+        )
+    ]
+    status, body = env.post([CORE], calls)
+    assert status == 200
+    assert [response[1]["type"] for response in body["methodResponses"]] == [
+        "invalidArguments",
+        "fromAccountNotFound",
+        "accountNotFound",
+    ]
+
+
 def test_core_engine_errors_and_order(env):
     status, body = env.post(
         [CORE], [["Core/echo", {"hello": "world"}, "c1"], ["No/such", {}, "c2"]]
