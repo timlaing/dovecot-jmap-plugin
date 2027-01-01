@@ -178,12 +178,12 @@ stop_fixture() {
 CATEGORIES=(
   "core:38"
   "binary:9"
-  "mailbox:34"
-  "email:128"
-  "thread:2"
-  "identity:3"
-  "submission:5"
-  "search-snippet:1"
+  "mailbox:45"
+  "email:144"
+  "thread:9"
+  "identity:13"
+  "submission:13"
+  "search-snippet:5"
   "vacation:0"
 )
 

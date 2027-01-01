@@ -5,6 +5,7 @@
  */
 
 #include "lib.h"
+#include <stdio.h>
 #include "array.h"
 #include "hex-binary.h"
 #include "mail-storage.h"
@@ -15,6 +16,8 @@
 #include "jmap-errors.h"
 #include "jmap-json.h"
 #include "jmap-mailbox.h"
+#include <stdio.h>
+#include "jmap-state.h"
 #include "jmap-request.h"
 #include "jmap-state.h"
 
@@ -114,6 +117,7 @@ jmap_mailbox_serialize_filtered(const struct jmap_mailbox_record *rec,
 	(void)json_tree_node_add_boolean(rights, "mayCreateChild", writable);
 	(void)json_tree_node_add_boolean(rights, "mayRename", writable);
 	(void)json_tree_node_add_boolean(rights, "mayDelete", writable);
+	(void)json_tree_node_add_boolean(rights, "maySubmit", writable);
 	if (jmap_mb_want(properties, "isSubscribed"))
 		(void)json_tree_node_add_boolean(root, "isSubscribed",
 						 rec->is_subscribed);
@@ -126,6 +130,97 @@ jmap_mailbox_serialize_filtered(const struct jmap_mailbox_record *rec,
 struct json_tree *jmap_mailbox_serialize(const struct jmap_mailbox_record *rec)
 {
 	return jmap_mailbox_serialize_filtered(rec, NULL);
+}
+
+static const char *jmap_mailbox_id_file(const char *state_dir,
+					const char *account_id)
+{
+	return t_strconcat(state_dir, "/jmap-mailbox-ids-",
+			   jmap_state_account_hash(account_id), NULL);
+}
+
+const char *jmap_mailbox_load_id(const char *state_dir,
+				 const char *account_id,
+				 const char *vname)
+{
+	FILE *f;
+	char line[512];
+	const char *id = NULL;
+
+	if (state_dir == NULL || account_id == NULL || vname == NULL)
+		return NULL;
+	f = fopen(jmap_mailbox_id_file(state_dir, account_id), "r");
+	if (f == NULL)
+		return NULL;
+	while (fgets(line, sizeof(line), f) != NULL) {
+		char v[256], i[128];
+
+		if (sscanf(line, "%255s %127s", v, i) == 2 &&
+		    strcmp(v, vname) == 0) {
+			id = p_strdup(pool_datastack_create(), i);
+			break;
+		}
+	}
+	(void)fclose(f);
+	return id;
+}
+
+void jmap_mailbox_store_id(const char *state_dir, const char *account_id,
+			   const char *vname, const char *id)
+{
+	FILE *f, *in;
+	char line[512];
+	string_t *out = t_str_new(4096);
+
+	if (state_dir == NULL || account_id == NULL || vname == NULL ||
+	    id == NULL)
+		return;
+	in = fopen(jmap_mailbox_id_file(state_dir, account_id), "r");
+	if (in != NULL) {
+		while (fgets(line, sizeof(line), in) != NULL) {
+			char v[256], i[128];
+
+			if (sscanf(line, "%255s %127s", v, i) == 2 &&
+			    strcmp(v, vname) == 0)
+				continue;
+			str_append(out, line);
+		}
+		(void)fclose(in);
+	}
+	str_printfa(out, "%s %s\n", vname, id);
+	f = fopen(jmap_mailbox_id_file(state_dir, account_id), "w");
+	if (f != NULL) {
+		(void)fwrite(str_data(out), 1, str_len(out), f);
+		(void)fclose(f);
+	}
+}
+
+void jmap_mailbox_remove_id(const char *state_dir, const char *account_id,
+			    const char *vname)
+{
+	FILE *f, *in;
+	char line[512];
+	string_t *out = t_str_new(4096);
+
+	if (state_dir == NULL || account_id == NULL || vname == NULL)
+		return;
+	in = fopen(jmap_mailbox_id_file(state_dir, account_id), "r");
+	if (in == NULL)
+		return;
+	while (fgets(line, sizeof(line), in) != NULL) {
+		char v[256], i[128];
+
+		if (sscanf(line, "%255s %127s", v, i) == 2 &&
+		    strcmp(v, vname) == 0)
+			continue;
+		str_append(out, line);
+	}
+	(void)fclose(in);
+	f = fopen(jmap_mailbox_id_file(state_dir, account_id), "w");
+	if (f != NULL) {
+		(void)fwrite(str_data(out), 1, str_len(out), f);
+		(void)fclose(f);
+	}
 }
 
 static const char *jmap_mailbox_basename(const char *vname, char sep)
@@ -142,7 +237,80 @@ static const char *jmap_mailbox_parent_vname(const char *vname, char sep)
 	return p == NULL ? NULL : t_strndup(vname, (size_t)(p - vname));
 }
 
+static const char *jmap_mailbox_sort_file(const char *state_dir,
+					  const char *account_id)
+{
+	return t_strconcat(state_dir, "/jmap-mailbox-sort-", 
+			   jmap_state_account_hash(account_id), NULL);
+}
+
+static unsigned int jmap_mailbox_sort_load(const char *state_dir,
+					  const char *account_id,
+					  const char *id)
+{
+	FILE *f;
+
+	if (state_dir == NULL || account_id == NULL || id == NULL)
+		return 0;
+	f = fopen(jmap_mailbox_sort_file(state_dir, account_id), "r");
+	unsigned int val = 0;
+	char line[256];
+
+	if (f == NULL)
+		return 0;
+	while (fgets(line, sizeof(line), f) != NULL) {
+		char mid[128];
+		unsigned int v;
+
+		if (sscanf(line, "%127s %u", mid, &v) == 2 &&
+		    strcmp(mid, id) == 0) {
+			val = v;
+			break;
+		}
+	}
+	(void)fclose(f);
+	return val;
+}
+
+void jmap_mailbox_sort_store(const char *state_dir,
+				    const char *account_id,
+				    const char *id, unsigned int val)
+{
+	FILE *f;
+
+	if (state_dir == NULL || account_id == NULL || id == NULL)
+		return;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *in;
+	char line[256];
+	string_t *out = t_str_new(4096);
+
+	in = fopen(jmap_mailbox_sort_file(state_dir, account_id), "r");
+	if (in != NULL) {
+		while (fgets(line, sizeof(line), in) != NULL) {
+			char mid[128];
+			unsigned int v;
+
+			if (sscanf(line, "%127s %u", mid, &v) == 2 &&
+			    strcmp(mid, id) == 0)
+				continue;
+			str_append(out, line);
+		}
+		(void)fclose(in);
+	}
+	str_printfa(out, "%s %u\n", id, val);
+	f = fopen(jmap_mailbox_sort_file(state_dir, account_id), "w");
+	if (f != NULL) {
+		(void)fwrite(str_data(out), 1, str_len(out), f);
+		(void)fclose(f);
+	}
+	(void)buf;
+	(void)len;
+}
+
 int jmap_mailbox_list(struct mail_user *user, pool_t pool,
+		      const char *state_dir, const char *account_id,
 		      ARRAY_TYPE(jmap_mailbox_record) *records_r,
 		      const char **error_r)
 {
@@ -196,14 +364,23 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 					   STATUS_HIGHESTMODSEQ, &status) < 0 ||
 		    mailbox_get_metadata(box, MAILBOX_METADATA_GUID,
 					 &metadata) < 0) {
-			*error_r = t_strdup_printf("Failed to open mailbox %s",
-						   info->vname);
-			mailbox_free(&box);
-			return -1;
+					mailbox_free(&box);
+			continue;
 		}
-		sep = mailbox_list_get_hierarchy_sep(info->ns->list);
+			sep = mailbox_list_get_hierarchy_sep(info->ns->list);
 		rec = array_append_space(&collected);
-		rec->id = p_strdup(pool, jmap_mailbox_id_from_guid(metadata.guid));
+		{
+			const char *stored = jmap_mailbox_load_id(state_dir,
+				account_id, info->vname);
+			if (stored != NULL)
+				rec->id = p_strdup(pool, stored);
+			else {
+				rec->id = p_strdup(pool,
+					jmap_mailbox_id_from_guid(metadata.guid));
+				jmap_mailbox_store_id(state_dir, account_id,
+					info->vname, rec->id);
+			}
+		}
 		rec->name = p_strdup(pool, jmap_mailbox_basename(info->vname, sep));
 		rec->vname = p_strdup(pool, info->vname);
 		{
@@ -221,7 +398,9 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 		rec->is_subscribed = (info->flags & MAILBOX_SUBSCRIBED) != 0;
 		rec->readonly = mailbox_is_readonly(box);
 		rec->sep = sep;
-		rec->sort_order = i;
+		rec->sort_order = jmap_mailbox_sort_load(state_dir, account_id, rec->id);
+		if (rec->sort_order == 0)
+			rec->sort_order = i;
 		str_printfa(state, "%u:%llu:%llu", status.uidvalidity,
 			    (unsigned long long)status.highest_modseq,
 			    (unsigned long long)status.messages);
@@ -268,7 +447,9 @@ const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
 	for (i = 0; i < count; i++) {
 		const char *entry, *id;
 		rec = array_idx(records, i);
-		entry = t_strdup_printf("%s:%s", rec->id, rec->state);
+		entry = t_strdup_printf("%s:%s:%s:%u:%s", rec->id, rec->name,
+			rec->parent_id == NULL ? "" : rec->parent_id,
+			rec->sort_order, rec->state);
 		id = rec->id;
 		array_append(&entries, &entry, 1);
 		array_append(ids_r, &id, 1);
@@ -326,7 +507,8 @@ void jmap_mailbox_get_handler(const struct jmap_dispatch_ctx *ctx,
 		return;
 	}
 	if (jmap_mailbox_list(ctx->mail_user, pool_datastack_create(),
-			       &records, &error) < 0) {
+			      ctx->state_dir, ctx->account_id,
+			      &records, &error) < 0) {
 		jmap_set_method_error(response_args, JMAP_ERROR_SERVER_ERROR,
 			error, call_id);
 		return;

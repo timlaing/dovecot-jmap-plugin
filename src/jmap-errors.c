@@ -33,6 +33,8 @@ const char *jmap_error_type(enum jmap_error_kind kind)
 	case JMAP_ERROR_ACCOUNT_NOT_FOUND:	return "accountNotFound";
 	case JMAP_ERROR_ANCHOR_NOT_FOUND:	return "anchorNotFound";
 	case JMAP_ERROR_ALREADY_EXISTS:		return "alreadyExists";
+	case JMAP_ERROR_INVALID_PROPERTIES: return "invalidProperties";
+	case JMAP_ERROR_MAILBOX_HAS_CHILD:  return "mailboxHasChild";
 	}
 	return "serverError";
 }
@@ -60,6 +62,8 @@ const char *jmap_error_title(enum jmap_error_kind kind)
 	case JMAP_ERROR_ACCOUNT_NOT_FOUND:	return "Account Not Found";
 	case JMAP_ERROR_ANCHOR_NOT_FOUND:	return "Anchor Not Found";
 	case JMAP_ERROR_ALREADY_EXISTS:		return "Already Exists";
+	case JMAP_ERROR_INVALID_PROPERTIES: return "Invalid Properties";
+	case JMAP_ERROR_MAILBOX_HAS_CHILD:  return "Mailbox Has Child";
 	}
 	return "Internal Error";
 }
@@ -86,6 +90,8 @@ unsigned int jmap_error_status(enum jmap_error_kind kind)
 	case JMAP_ERROR_ACCOUNT_NOT_FOUND:	return 400;
 	case JMAP_ERROR_ANCHOR_NOT_FOUND:	return 400;
 	case JMAP_ERROR_ALREADY_EXISTS:		return 400;
+	case JMAP_ERROR_INVALID_PROPERTIES: return 400;
+	case JMAP_ERROR_MAILBOX_HAS_CHILD:  return 400;
 	case JMAP_ERROR_SERVER_ERROR:		return 500;
 	}
 	return 500;

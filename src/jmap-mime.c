@@ -12,6 +12,7 @@
 #include "message-parser.h"
 #include "message-part.h"
 #include "str.h"
+#include "jmap-email.h"
 #include "jmap-json.h"
 #include "jmap-mime.h"
 
@@ -43,7 +44,7 @@ static const char *jmap_mime_unfold(pool_t pool, const char *data, size_t size)
 	}
 }
 
-static const char *jmap_mime_header(const char *headers, size_t size,
+const char *jmap_mime_header_value(const char *headers, size_t size,
 				    const char *name)
 {
 	const char *p = headers;
@@ -272,8 +273,8 @@ static struct jmap_mime_part *jmap_mime_parse_node(
 	hdrs = data + pos;
 	body = hdrs + hdr_size;
 
-	ct = jmap_mime_header(hdrs, hdr_size, "Content-Type");
-	cd = jmap_mime_header(hdrs, hdr_size, "Content-Disposition");
+	ct = jmap_mime_header_value(hdrs, hdr_size, "Content-Type");
+	cd = jmap_mime_header_value(hdrs, hdr_size, "Content-Disposition");
 	if (ct != NULL) {
 		const char *type = jmap_mime_param(ct, NULL);
 		if (type != NULL && *type != '\0')
@@ -296,10 +297,10 @@ static struct jmap_mime_part *jmap_mime_parse_node(
 		}
 	}
 	{
-		const char *cid = jmap_mime_header(hdrs, hdr_size, "Content-ID");
-		const char *lang = jmap_mime_header(hdrs, hdr_size,
+		const char *cid = jmap_mime_header_value(hdrs, hdr_size, "Content-ID");
+		const char *lang = jmap_mime_header_value(hdrs, hdr_size,
 						    "Content-Language");
-		const char *loc = jmap_mime_header(hdrs, hdr_size,
+		const char *loc = jmap_mime_header_value(hdrs, hdr_size,
 						   "Content-Location");
 		if (cid != NULL && cid[0] != '\0') {
 			const char *lt = strchr(cid, '<');
@@ -336,7 +337,7 @@ static struct jmap_mime_part *jmap_mime_parse_node(
 		return part;
 	}
 	if (part->is_text) {
-		const char *cte = jmap_mime_header(hdrs, hdr_size,
+		const char *cte = jmap_mime_header_value(hdrs, hdr_size,
 			"Content-Transfer-Encoding");
 		part->value = jmap_mime_decode_text(pool, body, body_size,
 			part->charset, cte, max_body_value_bytes,
@@ -350,7 +351,8 @@ static struct jmap_mime_part *jmap_mime_parse_node(
 
 int jmap_mime_parse(struct mail *mail, pool_t pool, const char *blob_id,
 		    unsigned int max_body_value_bytes,
-		    struct jmap_mime_part **root_r, const char **error_r)
+		    struct jmap_mime_part **root_r, const char **error_r,
+		    const char **raw_r, size_t *raw_size_r)
 {
 	struct message_part *mp;
 	struct istream *input;
@@ -362,18 +364,42 @@ int jmap_mime_parse(struct mail *mail, pool_t pool, const char *blob_id,
 		*error_r = "Failed to read message MIME structure";
 		return -1;
 	}
-	while (size < JMAP_MIME_MAX_MESSAGE_SIZE) {
-		if (i_stream_read(input) <= 0)
-			break;
-		data = i_stream_get_data(input, &size);
-		(void)data;
+	{
+		string_t *full = t_str_new(4096);
+		unsigned int no_progress = 0;
+
+		while (str_len(full) < JMAP_MIME_MAX_MESSAGE_SIZE &&
+		       no_progress < 128) {
+			const unsigned char *chunk;
+			size_t chunk_size = 0;
+			int ret = i_stream_read(input);
+
+			chunk = i_stream_get_data(input, &chunk_size);
+			if (chunk != NULL && chunk_size > 0) {
+				str_append_data(full, chunk, chunk_size);
+				i_stream_skip(input, chunk_size);
+				no_progress = 0;
+			} else if (ret <= 0) {
+				break;
+			} else {
+				no_progress++;
+			}
+			if (ret == -1)
+				break;
+		}
+		data = (const unsigned char *)str_data(full);
+		size = str_len(full);
 	}
-	data = i_stream_get_data(input, &size);
-	if (size > JMAP_MIME_MAX_MESSAGE_SIZE)
-		size = JMAP_MIME_MAX_MESSAGE_SIZE;
+	if (blob_id == NULL)
+		blob_id = jmap_email_blob_id_from_raw((const char *)data,
+						      size);
 	*root_r = jmap_mime_parse_node(mp, (const char *)data, size,
 				       NULL, blob_id, pool,
 				       max_body_value_bytes);
+	if (raw_r != NULL)
+		*raw_r = p_strndup(pool, (const char *)data, size);
+	if (raw_size_r != NULL)
+		*raw_size_r = size;
 	return 0;
 }
 

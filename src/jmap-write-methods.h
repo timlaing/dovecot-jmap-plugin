@@ -12,9 +12,12 @@
 bool jmap_find_email(struct mail_user *user, pool_t pool,
 		     const char *email_id, const char **vname_r,
 		     uint32_t *uid_r);
+bool jmap_find_email_in_mailbox(struct mail_user *user, pool_t pool,
+				const char *email_id, const char *vname,
+				uint32_t *uid_r);
 int jmap_apply_email_flags(struct mail_user *user, pool_t pool,
 			   const char *vname, uint32_t uid,
-			   const char *const *keywords);
+			   const ARRAY_TYPE(const_string) *keywords);
 int jmap_expunge_email(struct mail_user *user, const char *vname, uint32_t uid);
 
 void jmap_mailbox_set_handler(const struct jmap_dispatch_ctx *ctx,

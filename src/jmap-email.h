@@ -52,8 +52,10 @@ struct jmap_email_record {
 
 ARRAY_DEFINE_TYPE(jmap_email_record, struct jmap_email_record);
 
-const char *jmap_email_id_from_guid(const char *guid);
-const char *jmap_email_blob_id_from_guid(const char *guid);
+const char *jmap_email_id_from_raw(const char *data, size_t size);
+const char *jmap_email_blob_id_from_raw(const char *data, size_t size);
+const char *jmap_email_thread_id(const char *source);
+bool jmap_email_raw_is_rfc5322(const char *data, size_t size);
 struct json_tree *jmap_email_serialize(const struct jmap_email_record *rec);
 struct json_tree *
 jmap_email_serialize_filtered(const struct jmap_email_record *rec,
