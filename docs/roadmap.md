@@ -33,7 +33,10 @@ authorization; see [Releasing](development/releasing.md).
 
 ## RFC 8621 VacationResponse
 
-VacationResponse configuration is being prepared in PR #63. The capability
-stays disabled until Dovecot delivery can send automatic replies. Before
-advertising it, add a synthetic delivery test that verifies a reply reaches
-the test SMTP sink and restore the VacationResponse conformance floor.
+PR #63 added configuration handlers with the capability disabled. The
+synthetic integration suite verifies that Pigeonhole can run a per-user
+`before` script, send an automatic reply to the test SMTP sink, and suppress
+a repeat reply. The script in that test is fixture-owned. Before advertising
+the capability, connect `VacationResponse/set` to the managed Sieve script,
+verify an automatic reply after enabling vacation through JMAP, and restore
+the VacationResponse conformance floor.
