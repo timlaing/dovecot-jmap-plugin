@@ -395,7 +395,7 @@ int jmap_mailbox_list(struct mail_user *user, pool_t pool,
 		/* Thread count is approximated 1:1 with messages for Maildir. */
 		rec->total_threads = status.messages;
 		rec->unread_threads = status.unseen;
-		rec->is_subscribed = TRUE;
+		rec->is_subscribed = (info->flags & MAILBOX_SUBSCRIBED) != 0;
 		rec->readonly = mailbox_is_readonly(box);
 		rec->sep = sep;
 		rec->sort_order = jmap_mailbox_sort_load(state_dir, account_id, rec->id);
@@ -447,9 +447,9 @@ const char *jmap_mailbox_state(pool_t pool, const char *state_dir,
 	for (i = 0; i < count; i++) {
 		const char *entry, *id;
 		rec = array_idx(records, i);
-		entry = t_strdup_printf("%s:%s:%s:%s", rec->id, rec->name,
+		entry = t_strdup_printf("%s:%s:%s:%u:%s", rec->id, rec->name,
 			rec->parent_id == NULL ? "" : rec->parent_id,
-			rec->state);
+			rec->sort_order, rec->state);
 		id = rec->id;
 		array_append(&entries, &entry, 1);
 		array_append(ids_r, &id, 1);

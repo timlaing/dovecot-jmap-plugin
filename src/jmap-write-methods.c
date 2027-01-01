@@ -186,6 +186,7 @@ static bool jmap_append_mime_part(string_t *msg, const char *boundary,
 		type = "text/plain";
 	if (!jmap_header_safe(type) || !jmap_header_safe(name) ||
 	    !jmap_header_safe(disposition) || !jmap_header_safe(cid) ||
+	    !jmap_header_safe(type) ||
 	    str_len(msg) + 512 > max_size)
 		return FALSE;
 	str_printfa(msg, "--%s\r\nContent-Type: %s", boundary, type);
@@ -340,6 +341,8 @@ static const char *jmap_build_message(pool_t pool,
 			str_printfa(msg, "--%s--\r\n", boundary);
 		} else {
 			const char *body = "";
+			if (type != NULL && !jmap_header_safe(type))
+				return NULL;
 			if (body_values != NULL &&
 			    json_tree_node_is_object(body_values)) {
 				struct json_tree_node *part =
@@ -1264,6 +1267,22 @@ static void jmap_email_set_common(const struct jmap_dispatch_ctx *ctx,
 			}
 			if (!supported)
 				failed = TRUE;
+			/* Validate all requested mailbox IDs exist first. */
+			if (!failed && mb_obj != NULL &&
+			    json_tree_node_is_object(mb_obj)) {
+				struct json_tree_node *m;
+				for (m = json_tree_node_get_child(mb_obj);
+				     m != NULL && !failed;
+				     m = json_tree_node_get_next(m)) {
+					if (!json_tree_node_is_true(m))
+						continue;
+					if (jmap_mailbox_vname_by_id(pool, &mailboxes,
+						json_tree_node_get_name(m)) == NULL) {
+						failed = TRUE;
+						break;
+					}
+				}
+			}
 			/* Full mailboxIds replacement */
 			if (!failed && mb_obj != NULL &&
 			    json_tree_node_is_object(mb_obj)) {

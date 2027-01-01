@@ -599,7 +599,7 @@ void jmap_identity_get_handler(const struct jmap_dispatch_ctx *ctx,
 		(void)json_tree_node_add_null(obj, "bcc");
 		(void)json_tree_node_add_boolean(obj, "mayDelete", FALSE);
 	}
-	(void)properties;
+	(void)properties; /* TODO: apply property filtering */
 	{
 		const char *identity_state = jmap_state_compute(
 			pool_datastack_create(), "id", &state_str, 1);
@@ -626,7 +626,6 @@ void jmap_identity_changes_handler(const struct jmap_dispatch_ctx *ctx,
 	int version = 0;
 	const char *state_str;
 	const char *since = jmap_arg_str(args, "sinceState");
-
 	jmap_identity_load(ctx->state_dir, ctx->account_id, &name, &text_sig,
 			   &html_sig, &reply_to, &version);
 	state_str = t_strdup_printf("%s:%d", id, version);
@@ -1065,12 +1064,17 @@ void jmap_submission_set_handler(const struct jmap_dispatch_ctx *ctx,
 			struct jmap_submission_record rec;
 			int smtp_code = 0, ret;
 
-			if (email_id == NULL ||
-			    (given_identity != NULL &&
-			     strcmp(given_identity, identity_id) != 0)) {
+			if (email_id == NULL) {
 				jmap_add_object_error(not_created, client_id,
 					JMAP_ERROR_INVALID_REQUEST,
-					"Invalid submission, identity or envelope");
+					"Missing emailId");
+				continue;
+			}
+			if (given_identity != NULL &&
+			    strcmp(given_identity, identity_id) != 0) {
+				jmap_add_object_error(not_created, client_id,
+					JMAP_ERROR_INVALID_REQUEST,
+					"Invalid identityId");
 				continue;
 			}
 			if (envelope == NULL || rcpts == NULL ||
