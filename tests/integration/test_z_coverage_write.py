@@ -978,7 +978,8 @@ def test_email_set_mime_patches_and_import(env):
     alt = body["methodResponses"][0][1]["list"][0]
     assert "$flagged" not in alt["keywords"]
     assert m2 not in alt["mailboxIds"]
-    assert m1 in alt["mailboxIds"] and inbox in alt["mailboxIds"]
+    assert m1 in alt["mailboxIds"]
+    assert inbox in alt["mailboxIds"]
 
     status, body = _post(
         env,
