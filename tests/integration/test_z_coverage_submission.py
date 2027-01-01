@@ -426,7 +426,8 @@ def test_z_identity_vacation_and_submission_set_paths(env):
     status, body = env.post(ALL_VR, [["VacationResponse/get", {}, "v0"]])
     assert status == 200
     vlist = body["methodResponses"][0][1]["list"]
-    assert len(vlist) == 1 and vlist[0]["id"] == "singleton"
+    assert len(vlist) == 1
+    assert vlist[0]["id"] == "singleton"
 
     status, body = env.post(ALL_VR, [["VacationResponse/get", {"ids": ["singleton"]}, "v1"]])
     assert status == 200
@@ -759,23 +760,26 @@ def test_z_json_limits_and_blob_errors(env):
     payload = '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"' + long_key + '":1},"c1"]]}'
     try:
         st, _, _ = http_request(PORT, "/jmap/", USER, PASSWORD, payload)
-        assert st in (200, 400, 413)
-    except Exception:
+    except OSError:
         pass
+    else:
+        assert st in (200, 400, 413)
     long_str = "v" * 200000
     payload = '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"x":"' + long_str + '"},"c1"]]}'
     try:
         st, _, _ = http_request(PORT, "/jmap/", USER, PASSWORD, payload)
-        assert st in (200, 400, 413)
-    except Exception:
+    except OSError:
         pass
+    else:
+        assert st in (200, 400, 413)
     many = ",".join(["1"] * 5000)
     payload = '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{"x":[' + many + ']},"c1"]]}'
     try:
         st, _, _ = http_request(PORT, "/jmap/", USER, PASSWORD, payload)
-        assert st in (200, 400, 413)
-    except Exception:
+    except OSError:
         pass
+    else:
+        assert st in (200, 400, 413)
 
     # blob not found download
     account_id = _account_id(env)
